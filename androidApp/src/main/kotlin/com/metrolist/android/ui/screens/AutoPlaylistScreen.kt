@@ -137,6 +137,7 @@ import com.metrolist.shared.generated.resources.upload_failed
 import com.metrolist.shared.generated.resources.uploaded_playlist_name
 import com.metrolist.shared.generated.resources.uploaded_song_to_youtube_music
 import com.metrolist.shared.generated.resources.uploading
+import com.metrolist.shared.generated.resources.znipe_remove_and_delete_downloads
 import com.metrolist.shared.model.BuiltinPlaylist
 import com.metrolist.shared.model.CollectionMeta
 import com.metrolist.shared.model.CollectionSort
@@ -188,6 +189,7 @@ import com.metrolist.shared.ui.screens.collectionFilterBarText
 import com.metrolist.shared.ui.screens.playlistContentText
 import com.metrolist.shared.ui.screens.playlistOrderControlsText
 import com.metrolist.shared.ui.selection.rememberSelectionState
+import com.znipe.tubenext.playlist.removeSongsFromPlaylistsAndDeleteDownloads
 import com.metrolist.shared.ui.settings.StorageConfirmationDialog
 import com.metrolist.shared.ui.tv.tvFocusHighlight
 import com.valentinilk.shimmer.shimmer
@@ -713,13 +715,27 @@ fun AutoPlaylistScreen(
                 }
             },
             onAddToPlaylist = { addToPlaylist(selectedSongs) },
+            // [ZnipeTubeNext] In "downloaded", remove from all editable playlists and delete audio + video downloads without extra prompt.
             onRemove =
                 when {
                     isLikedCollection -> {
                         { SongLikeState.removeLikes(selectedSongs.map { it.id }) }
                     }
 
-                    currentType == "downloaded" || currentType == "cached" -> {
+                    currentType == "downloaded" -> {
+                        {
+                            val targets = selectedSongs.toList()
+                            selection.exit()
+                            scope.launch {
+                                val failed = removeSongsFromPlaylistsAndDeleteDownloads(targets, database, songDownloadManager)
+                                if (failed.isNotEmpty()) {
+                                    Toast.makeText(context, getString(Res.string.error_unknown), Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
+
+                    currentType == "cached" -> {
                         { pendingRemovalIds = selectedSongs.mapTo(mutableSetOf()) { it.id } }
                     }
 
@@ -728,10 +744,10 @@ fun AutoPlaylistScreen(
                     }
                 },
             removeLabel =
-                if (currentType == "downloaded" || currentType == "cached") {
-                    stringResource(Res.string.remove_selected_count, selectedSongs.size)
-                } else {
-                    null
+                when (currentType) {
+                    "downloaded" -> stringResource(Res.string.znipe_remove_and_delete_downloads)
+                    "cached" -> stringResource(Res.string.remove_selected_count, selectedSongs.size)
+                    else -> null
                 },
         )
     }
@@ -1165,20 +1181,37 @@ fun AutoPlaylistScreen(
             onLike = { SongLikeState.toggleLike(song) },
             onGoToArtist = onArtistClick,
             onGoToAlbum = song.album?.id?.let { albumId -> onAlbumClick?.let { open -> { open(albumId) } } },
+            // [ZnipeTubeNext]
             onRemove =
-                if (currentType == "cached") {
-                    {
-                        scope.launch {
-                            if (!audioCacheManager.removeCache(song.id, playerConnection?.playbackInstanceId() ?: 0L)) {
-                                Toast.makeText(context, getString(Res.string.error_unknown), Toast.LENGTH_LONG).show()
+                when (currentType) {
+                    "downloaded" -> {
+                        {
+                            scope.launch {
+                                val failed = removeSongsFromPlaylistsAndDeleteDownloads(listOf(song), database, songDownloadManager)
+                                if (failed.isNotEmpty()) {
+                                    Toast.makeText(context, getString(Res.string.error_unknown), Toast.LENGTH_LONG).show()
+                                }
                             }
                         }
                     }
-                } else {
-                    null
+
+                    "cached" -> {
+                        {
+                            scope.launch {
+                                if (!audioCacheManager.removeCache(song.id, playerConnection?.playbackInstanceId() ?: 0L)) {
+                                    Toast.makeText(context, getString(Res.string.error_unknown), Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
+
+                    else -> {
+                        null
+                    }
                 },
             removeLabel =
                 when (currentType) {
+                    "downloaded" -> stringResource(Res.string.znipe_remove_and_delete_downloads)
                     "cached" -> stringResource(Res.string.remove_from_device)
                     else -> null
                 },
