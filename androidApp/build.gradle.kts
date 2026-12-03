@@ -25,6 +25,7 @@ import org.objectweb.asm.Opcodes
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.util.Locale
+import java.util.Properties
 import java.util.zip.ZipFile
 import javax.xml.parsers.DocumentBuilderFactory
 import javax.xml.transform.TransformerFactory
@@ -277,10 +278,16 @@ android {
         buildConfigField("String", "BUNDLED_LANGUAGE_TAGS", "\"${bundledLanguageTags.joinToString(",")}\"")
     }
 
-    val keystorePath = System.getenv("KEYSTORE_PATH") ?: ""
-    val storePassword = System.getenv("KEYSTORE_PASSWORD") ?: ""
-    val keyAliasName = System.getenv("KEY_ALIAS") ?: ""
-    val keyPasswordVal = System.getenv("KEY_PASSWORD") ?: ""
+    // [ZnipeTubeNext] Fall back to gitignored local.properties for local release signing.
+    val localProperties =
+        Properties().apply {
+            val file = rootProject.file("local.properties")
+            if (file.isFile) file.inputStream().use(::load)
+        }
+    val keystorePath = System.getenv("KEYSTORE_PATH") ?: localProperties.getProperty("KEYSTORE_PATH") ?: ""
+    val storePassword = System.getenv("KEYSTORE_PASSWORD") ?: localProperties.getProperty("KEYSTORE_PASSWORD") ?: ""
+    val keyAliasName = System.getenv("KEY_ALIAS") ?: localProperties.getProperty("KEY_ALIAS") ?: ""
+    val keyPasswordVal = System.getenv("KEY_PASSWORD") ?: localProperties.getProperty("KEY_PASSWORD") ?: ""
 
     val hasReleaseSigning =
         keystorePath.isNotBlank() &&
