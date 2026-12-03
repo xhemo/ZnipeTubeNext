@@ -86,6 +86,7 @@ import com.metrolist.shared.youtube.playback.AndroidContextProvider
 import com.metrolist.shared.youtube.playback.PlaybackEventLevel
 import com.metrolist.shared.youtube.playback.PlaybackEventLog
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
+import com.znipe.tubenext.ZnipePlaylistEvents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -501,6 +502,12 @@ class App :
         get<CoroutineScope>().launch {
             SongLikeState.newLikes.collect { song ->
                 if (Settings.shared.autoDownloadOnLike) get<SongDownloadManager>().download(song)
+            }
+        }
+        // [ZnipeTubeNext] Auto-download 1080p video whenever songs are added to a playlist.
+        get<CoroutineScope>().launch {
+            ZnipePlaylistEvents.songsAdded.collect { songs ->
+                get<SongDownloadManager>().downloadAllWithVideo(songs)
             }
         }
         get<CoroutineScope>().launch(Dispatchers.IO) {

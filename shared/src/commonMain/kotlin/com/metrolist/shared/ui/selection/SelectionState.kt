@@ -19,6 +19,10 @@ class SelectionState {
 
     fun isSelected(id: String): Boolean = id in selectedIds
 
+    fun enter() {
+        active = true
+    }
+
     fun begin(id: String) {
         active = true
         selectedIds = selectedIds + id

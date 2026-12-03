@@ -261,7 +261,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.metrolist.music"
+        // [ZnipeTubeNext]
+        applicationId = "com.znipe.tubenext"
         minSdk = 24
         targetSdk = 37
         versionCode = 155
@@ -271,7 +272,8 @@ android {
         vectorDrawables.useSupportLibrary = true
 
         buildConfigField("Long", "DISCORD_APP_ID", "1447278780795064401L")
-        buildConfigField("Boolean", "UPDATER_ENABLED", "true")
+        // [ZnipeTubeNext]
+        buildConfigField("Boolean", "UPDATER_ENABLED", "false")
         buildConfigField("String", "BUNDLED_LANGUAGE_TAGS", "\"${bundledLanguageTags.joinToString(",")}\"")
     }
 
@@ -302,7 +304,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             ndk.debugSymbolLevel = "FULL"
-            manifestPlaceholders["appLabel"] = "Metrolist"
+            // [ZnipeTubeNext]
+            manifestPlaceholders["appLabel"] = "ZnipeTubeNext"
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -325,7 +328,8 @@ android {
         }
         debug {
             applicationIdSuffix = ".debug"
-            manifestPlaceholders["appLabel"] = "Metrolist KMP Debug"
+            // [ZnipeTubeNext]
+            manifestPlaceholders["appLabel"] = "ZnipeTubeNext Debug"
         }
     }
 

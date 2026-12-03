@@ -31,6 +31,8 @@ import com.metrolist.shared.storage.DownloadedPlaylists
 import com.metrolist.shared.storage.trackedDownloadPlaylistId
 import com.metrolist.shared.youtube.extraction.models.toContentHints
 import com.metrolist.shared.youtube.playback.PlaybackResource
+import com.znipe.tubenext.download.ZnipeVideoDownloadStore
+import com.znipe.tubenext.download.ZnipeVideoDownloader
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -56,6 +58,9 @@ class SongDownloadManager(
     private val context: Context,
     private val audioCacheManager: AudioCacheManager,
     private val database: MusicDatabase,
+    // [ZnipeTubeNext]
+    private val znipeVideoStore: ZnipeVideoDownloadStore? = null,
+    private val znipeVideoDownloader: ZnipeVideoDownloader? = null,
 ) {
     private val activeDownloads = ConcurrentHashMap<String, DownloadTask>()
     private val queueLock = Any()
@@ -158,7 +163,22 @@ class SongDownloadManager(
                     .filter { it.id.isNotBlank() }
                     .distinctBy { it.id }
                     .filterNot { it.id in downloadedIds }
-            val added = enqueue(validSongs)
+            val added = enqueue(validSongs, wantVideo = false)
+            persistence.flush()
+            if (added > 0 && hasRunnableDownloads() && !DownloadService.start(context)) return@withContext 0
+            added
+        }
+
+    // [ZnipeTubeNext] Enqueue songs for parallel audio + 1080p video download.
+    suspend fun downloadAllWithVideo(songs: List<SongItem>): Int =
+        withContext(Dispatchers.IO) {
+            val downloadedIds = audioCacheManager.downloadedIds(songs.map { it.id })
+            val validSongs =
+                songs
+                    .filter { it.id.isNotBlank() }
+                    .distinctBy { it.id }
+                    .filterNot { it.id in downloadedIds && (znipeVideoStore == null || znipeVideoStore.hasVideo(it.id)) }
+            val added = enqueue(validSongs, wantVideo = true)
             persistence.flush()
             if (added > 0 && hasRunnableDownloads() && !DownloadService.start(context)) return@withContext 0
             added
@@ -259,7 +279,9 @@ class SongDownloadManager(
                 if (currentState == null || currentState == DownloadQueueState.CANCELLED || currentState == DownloadQueueState.PAUSED) {
                     return@withContext true
                 }
-                if (audioCacheManager.isDownloaded(song.id)) {
+                val hasAudio = audioCacheManager.isDownloaded(song.id)
+                val hasVideo = !request.wantVideo || znipeVideoStore == null || znipeVideoStore.hasVideo(song.id)
+                if (hasAudio && hasVideo) {
                     updateRequest(song.id) { it.copy(state = DownloadQueueState.COMPLETED, updatedAt = System.currentTimeMillis()) }
                     return@withContext true
                 }
@@ -271,7 +293,15 @@ class SongDownloadManager(
                     publishProgress(task)
                     showAggregateNotification()
                 }
-                if (!downloadFromCache(song, task.control, onProgress)) {
+                // [ZnipeTubeNext]
+                if (request.wantVideo && znipeVideoDownloader != null) {
+                    znipeVideoDownloader.downloadSongWithVideo(
+                        song = song,
+                        audioCacheManager = audioCacheManager,
+                        control = task.control,
+                        onProgress = onProgress,
+                    )
+                } else if (!downloadFromCache(song, task.control, onProgress)) {
                     downloadWithResourceRefresh(
                         resolve = { refresh -> resolve(song, refresh) },
                         isCancelled = { task.control.isCancelled },
@@ -366,6 +396,8 @@ class SongDownloadManager(
         songs: List<SongItem>,
         trackedPlaylistId: String? = null,
         syncRevision: Long? = null,
+        // [ZnipeTubeNext]
+        wantVideo: Boolean = false,
     ): Int {
         queueRestored.await()
         if (songs.isEmpty()) return 0
@@ -379,7 +411,7 @@ class SongDownloadManager(
                 val retained = if (starts) queue.filter { it.state == DownloadQueueState.CANCELLED } else queue
                 val merged =
                     if (trackedPlaylistId == null) {
-                        mergeDownloadQueue(retained, songs, System.currentTimeMillis())
+                        mergeDownloadQueue(retained, songs, System.currentTimeMillis(), wantVideo = wantVideo)
                     } else {
                         mergeTrackedPlaylistDownloads(retained, songs, System.currentTimeMillis())
                     }
@@ -473,17 +505,25 @@ class SongDownloadManager(
         val requests = queuedRequests().filterNot { it.state == DownloadQueueState.CANCELLED }
         val completedCount = requests.count { it.state == DownloadQueueState.COMPLETED }
         val failedCount = requests.count { it.state == DownloadQueueState.FAILED }
-        val running = requests.firstOrNull { it.state == DownloadQueueState.RUNNING }
-        val activeTask = running?.let { activeDownloads[it.song.id] }
+        // [ZnipeTubeNext] Aggregate progress across all parallel RUNNING tasks.
+        val runningList = requests.filter { it.state == DownloadQueueState.RUNNING }
+        val activeTasks = runningList.mapNotNull { activeDownloads[it.song.id] }
         val paused = isDownloadQueuePaused(requests)
-        val currentPercent =
-            activeTask?.totalBytes?.takeIf { it > 0L }?.let {
-                ((activeTask.downloadedBytes * 100) / it).coerceIn(0L, 100L).toInt()
-            } ?: 0
-        val processedProgress = (completedCount + failedCount) * 100 + currentPercent
+        val currentPercentSum =
+            activeTasks.sumOf { task ->
+                task.totalBytes?.takeIf { it > 0L }?.let {
+                    ((task.downloadedBytes * 100) / it).coerceIn(0L, 100L).toInt()
+                } ?: 0
+            }
+        val processedProgress = (completedCount + failedCount) * 100 + currentPercentSum
         val maxProgress = (requests.size * 100).coerceAtLeast(100)
-        val indeterminate = running != null && activeTask?.totalBytes == null
-        val downloadingTitle = running?.song?.title?.takeIf { it.isNotBlank() }
+        val indeterminate = runningList.isNotEmpty() && activeTasks.all { it.totalBytes == null }
+        val downloadingTitle =
+            when (runningList.size) {
+                0 -> null
+                1 -> runningList.first().song.title.takeIf { it.isNotBlank() }
+                else -> "${runningList.first().song.title} (+${runningList.size - 1})"
+            }
         val action = if (paused) ACTION_RESUME_ALL else ACTION_PAUSE_ALL
         val actionText = if (paused) R.string.download_resume_all else R.string.download_pause_all
         val actionIcon = if (paused) R.drawable.ic_notification_play else R.drawable.ic_notification_pause
@@ -523,10 +563,14 @@ class SongDownloadManager(
     }
 
     private fun showAggregateNotification(force: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (!force && now - lastNotificationAt < NOTIFICATION_THROTTLE_MS) return
-        lastNotificationAt = now
-        if (queuedRequests().any { it.state.isRunnable }) notify(NOTIFICATION_ID, aggregateNotification())
+        val shouldNotify =
+            synchronized(queueLock) {
+                val now = System.currentTimeMillis()
+                if (!force && now - lastNotificationAt < NOTIFICATION_THROTTLE_MS) return
+                lastNotificationAt = now
+                readQueue().any { it.state.isRunnable }
+            }
+        if (shouldNotify) notify(NOTIFICATION_ID, aggregateNotification())
     }
 
     private fun updateCompletionNotification(requests: List<DownloadRequest>) {
@@ -756,13 +800,15 @@ internal fun mergeDownloadQueue(
     queue: List<DownloadRequest>,
     songs: List<SongItem>,
     enqueuedAt: Long,
+    // [ZnipeTubeNext]
+    wantVideo: Boolean = false,
 ): List<DownloadRequest> {
     val requests = queue.toMutableList()
     val indexes = mutableMapOf<String, Int>()
     requests.forEachIndexed { index, request -> indexes.putIfAbsent(request.song.id, index) }
     songs.filterNot { it.isUnavailable || it.isLocal }.forEach { song ->
         val index = indexes[song.id]
-        val request = DownloadRequest(song = song, enqueuedAt = enqueuedAt)
+        val request = DownloadRequest(song = song, enqueuedAt = enqueuedAt, wantVideo = wantVideo)
         if (index == null) {
             indexes[song.id] = requests.size
             requests += request
@@ -783,6 +829,8 @@ internal data class DownloadRequest(
     val totalBytes: Long? = null,
     val attemptCount: Int = 0,
     val lastError: String? = null,
+    // [ZnipeTubeNext]
+    val wantVideo: Boolean = true,
 )
 
 @Serializable

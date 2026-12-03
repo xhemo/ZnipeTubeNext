@@ -44,6 +44,9 @@ fun SongSelectionControls(
         onClose = onDone,
         onSelectAll = onSelectAll,
         onMore = { menuOpen = true },
+        // [ZnipeTubeNext]
+        onQuickRemove = onRemove,
+        quickRemoveLabel = removeLabel,
     )
     if (menuOpen && selectedSongs.isNotEmpty()) {
         val dismiss = { menuOpen = false }

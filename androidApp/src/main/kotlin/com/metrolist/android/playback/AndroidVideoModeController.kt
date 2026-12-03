@@ -62,6 +62,8 @@ internal class AndroidVideoModeController(
     private val fetchPlaybackResource: suspend (SongItem, Boolean) -> PlaybackResource?,
     private val onError: (String) -> Unit,
     private val isDownloaded: suspend (String) -> Boolean,
+    // [ZnipeTubeNext]
+    private val hasDownloadedVideo: (String) -> Boolean = { false },
 ) {
     companion object {
         private const val MUSIC_VIDEO_TAG = "MusicVideo"
@@ -325,7 +327,8 @@ internal class AndroidVideoModeController(
                     var playbackSong = sourceSong
                     var positionMap: CounterpartPositionMap? = null
                     val originalAudio = originalAudioForVideo(sourceSong.id, videoModeSongId, videoModeOriginalAudioSong)
-                    if (wantVideo && !sourceSong.isVideoSong && !isPodcastEpisode) {
+                    // [ZnipeTubeNext] Skip counterpart lookup when local 1080p video is already stored for sourceSong.id.
+                    if (wantVideo && !sourceSong.isVideoSong && !isPodcastEpisode && !hasDownloadedVideo(sourceSong.id)) {
                         when (val result = musicVideoResolver.resolveMusicVideo(sourceSong)) {
                             is MusicVideoResult.Found -> {
                                 Timber.tag(MUSIC_VIDEO_TAG).d(

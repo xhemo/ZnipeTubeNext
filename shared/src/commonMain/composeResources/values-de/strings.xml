@@ -2456,4 +2456,15 @@
     <string name="lyrics_editor_invalid_timestamp">Ungültiger Zeitstempel bei Zeile %1$d. Verwende [mm:ss.cc]. Dein Entwurf wird gespeichert, bis du es korrigierst.</string>
     <string name="lyrics_editor_save_error">Konnte deine Lyrics nicht speichern. Versuche es erneut, bevor du den Editor verlässt.</string>
     <string name="lyrics_editor_limit_error">Diese Lyrics überschreiten die unterstützte Länge. Dein Entwurf wird gespeichert. Kürze ihn, bevor du ihn exportiertst oder synchronisierst.</string>
+    <!-- [ZnipeTubeNext] -->
+    <string name="znipe_download_all_video">Alle herunterladen (1080p)</string>
+    <string name="znipe_downloading_playlist">Lädt %1$d/%2$d…</string>
+    <string name="znipe_all_downloaded">Alle heruntergeladen (1080p)</string>
+    <string name="znipe_playlist_stats_songs">%1$d / %2$d Songs heruntergeladen</string>
+    <string name="znipe_playlist_stats_videos">%1$d Videos (1080p)</string>
+    <string name="znipe_playlist_stats_size">%1$s / %2$s</string>
+    <string name="znipe_remove_and_delete_downloads">Entfernen &amp; Downloads löschen</string>
+    <string name="znipe_select_songs">Songs auswählen</string>
+    <string name="znipe_add_to_playlist_short">Zu Playlist</string>
+    <!-- [/ZnipeTubeNext] -->
 </resources>

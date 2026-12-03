@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.add_to_playlist
 import com.metrolist.shared.generated.resources.album_art
 import com.metrolist.shared.generated.resources.close
 import com.metrolist.shared.generated.resources.enter_pip
@@ -160,6 +161,8 @@ fun FullscreenPlayerContent(
     isBuffering: Boolean = false,
     canControlPlayback: Boolean,
     backHandlerEnabled: Boolean = true,
+    // [ZnipeTubeNext]
+    onAddToPlaylist: (() -> Unit)? = null,
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
     var subtitleOffset by remember { mutableStateOf(IntOffset.Zero) }
@@ -284,6 +287,7 @@ fun FullscreenPlayerContent(
                         visible = controlsVisible,
                         onVisibilityChange = { controlsVisible = it },
                         viewModel = viewModel,
+                        onAddToPlaylist = onAddToPlaylist,
                     )
                 }
                 if (uiState.isSubtitleActive && !uiState.isLyricsVisible) {
@@ -379,6 +383,8 @@ private fun FullscreenControlsOverlay(
     visible: Boolean,
     onVisibilityChange: (Boolean) -> Unit,
     viewModel: PlayerViewModel,
+    // [ZnipeTubeNext]
+    onAddToPlaylist: (() -> Unit)? = null,
 ) {
     val sleepTimerState by LocalPlayerSession.current?.sleepTimerState?.collectWhilePlayerActive()
         ?: remember { mutableStateOf(SleepTimerState()) }
@@ -636,6 +642,22 @@ private fun FullscreenControlsOverlay(
                                 isCasting = isCasting,
                                 touchTarget = 40.dp,
                             )
+                        }
+
+                        // [ZnipeTubeNext] Direct "Add to playlist" button in fullscreen player.
+                        if (onAddToPlaylist != null) {
+                            IconButton(
+                                onClick = onAddToPlaylist,
+                                modifier = Modifier.size(40.dp),
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(
+                                    MetrolistIcons.AutoMirrored.Outlined.PlaylistAdd,
+                                    contentDescription = stringResource(Res.string.add_to_playlist),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
                         }
 
                         IconButton(

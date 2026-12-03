@@ -8,7 +8,8 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Bottom navigation -->
     <!-- Translators: Label for app name in the multiple app screens. -->
-    <string name="app_name" translatable="false">Metrolist</string>
+    <!-- [ZnipeTubeNext] -->
+    <string name="app_name" translatable="false">ZnipeTubeNext</string>
     <string name="account_menu_license" translatable="false">GPL-3.0 MetrolistGroup</string>
     <!-- Translators: Apple mobile platform name displayed in application information. -->
     <!-- Translators: Navigation label for home in the multiple app screens. -->
@@ -5862,4 +5863,15 @@
     <string name="diagnostics_unavailable" translatable="false">unavailable</string>
     <string name="diagnostics_android" translatable="false">Android</string>
     <string name="linux_audio_legacy_fallback">Metrolist uses PipeWire for audio on Linux. PipeWire is unavailable, so playback is using the legacy audio output. PulseAudio users can keep listening or switch to PipeWire.</string>
+    <!-- [ZnipeTubeNext] -->
+    <string name="znipe_download_all_video">Download all (1080p)</string>
+    <string name="znipe_downloading_playlist">Downloading %1$d/%2$d…</string>
+    <string name="znipe_all_downloaded">All downloaded (1080p)</string>
+    <string name="znipe_playlist_stats_songs">%1$d / %2$d songs downloaded</string>
+    <string name="znipe_playlist_stats_videos">%1$d videos (1080p)</string>
+    <string name="znipe_playlist_stats_size">%1$s / %2$s</string>
+    <string name="znipe_remove_and_delete_downloads">Remove &amp; delete downloads</string>
+    <string name="znipe_select_songs">Select songs</string>
+    <string name="znipe_add_to_playlist_short">Add to playlist</string>
+    <!-- [/ZnipeTubeNext] -->
 </resources>

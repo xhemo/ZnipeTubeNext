@@ -45,6 +45,9 @@ fun SelectionTopBar(
     moreEnabled: Boolean = count > 0,
     showSelectAll: Boolean = true,
     showClose: Boolean = true,
+    // [ZnipeTubeNext]
+    onQuickRemove: (() -> Unit)? = null,
+    quickRemoveLabel: String? = null,
 ) {
     val selectedLabel = pluralStringResource(Res.plurals.n_selected, count, count)
     val selectAllChecked = allSelected && count > 0
@@ -68,6 +71,18 @@ fun SelectionTopBar(
                 {}
             },
         actions = {
+            // [ZnipeTubeNext] Direct 1-tap remove button during multi-select.
+            if (onQuickRemove != null && count > 0) {
+                IconButton(
+                    onClick = onQuickRemove,
+                    shapes = IconButtonDefaults.shapes(),
+                ) {
+                    Icon(
+                        MetrolistIcons.Outlined.Delete,
+                        contentDescription = quickRemoveLabel ?: stringResource(Res.string.cancel),
+                    )
+                }
+            }
             if (showSelectAll) {
                 Checkbox(
                     modifier =

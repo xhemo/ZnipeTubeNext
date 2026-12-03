@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
@@ -93,7 +94,14 @@ class DownloadService : Service() {
                     manager.resetInterruptedDownloads()
                     var completedStartId = 0
                     do {
-                        while (isActive && manager.processNext()) {
+                        // [ZnipeTubeNext] Run multiple downloads in parallel.
+                        coroutineScope {
+                            repeat(CONCURRENT_DOWNLOADS) {
+                                launch {
+                                    while (isActive && manager.processNext()) {
+                                    }
+                                }
+                            }
                         }
                     } while (
                         synchronized(drainLock) {
@@ -119,6 +127,8 @@ class DownloadService : Service() {
 
     companion object {
         private const val TAG = "DownloadService"
+        // [ZnipeTubeNext]
+        private const val CONCURRENT_DOWNLOADS = 3
 
         fun start(context: Context): Boolean =
             try {

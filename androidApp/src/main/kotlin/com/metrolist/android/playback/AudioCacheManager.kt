@@ -45,6 +45,7 @@ import com.metrolist.shared.storage.audioCacheBudget
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import com.metrolist.shared.youtube.playback.toCachedFormatEntity
 import com.metrolist.shared.youtube.playback.withCachedFormat
+import com.znipe.tubenext.download.ZnipeVideoDownloadStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -264,6 +265,8 @@ class AudioCacheManager(
     private val context: Context,
     private val database: MusicDatabase,
     private val client: OkHttpClient = sharedOkHttpClient,
+    // [ZnipeTubeNext]
+    private val znipeVideoStore: ZnipeVideoDownloadStore? = null,
 ) {
     private val downloadedArtwork = DownloadedArtwork(context)
     private val activeDownloads = mutableSetOf<String>()
@@ -309,6 +312,7 @@ class AudioCacheManager(
     suspend fun getCachedPlaybackResource(
         song: SongItem,
         touch: Boolean = true,
+        includeVideo: Boolean = true,
     ): PlaybackResource? =
         withContext(Dispatchers.IO) {
             val songId = song.id
@@ -330,44 +334,53 @@ class AudioCacheManager(
                     Timber.tag(TAG).w(e, "Could not update cached audio access time")
                 }
             }
-            cachedPlaybackResource(song, entry, fileSize)
+            cachedPlaybackResource(song, entry, fileSize, includeVideo)
         }
 
     private suspend fun cachedPlaybackResource(
         song: SongItem,
         entry: CachedAudioEntity,
         fileSize: Long,
-    ): PlaybackResource =
-        PlaybackResource(
-            videoId = song.id,
-            url =
-                when {
-                    isContentUri(entry.filePath) -> {
-                        entry.filePath
-                    }
+        includeVideo: Boolean = true,
+    ): PlaybackResource {
+        val base =
+            PlaybackResource(
+                videoId = song.id,
+                url =
+                    when {
+                        isContentUri(entry.filePath) -> {
+                            entry.filePath
+                        }
 
-                    LegacyAudioFile.fromPath(context, entry.filePath) != null -> {
-                        File(entry.filePath)
-                            .toUri()
-                            .buildUpon()
-                            .scheme(LegacyAudioFile.SCHEME)
-                            .build()
-                            .toString()
-                    }
+                        LegacyAudioFile.fromPath(context, entry.filePath) != null -> {
+                            File(entry.filePath)
+                                .toUri()
+                                .buildUpon()
+                                .scheme(LegacyAudioFile.SCHEME)
+                                .build()
+                                .toString()
+                        }
 
-                    else -> {
-                        File(entry.filePath).toUri().toString()
-                    }
-                },
-            headers = emptyMap(),
-            loudnessDb = null,
-            expiresAt = null,
-            contentLengthBytes = fileSize.takeIf { it >= 0L },
-            clientName = "local",
-            profileId = CACHED_AUDIO_PROFILE_ID,
-            requireBoundedRange = false,
-            allowPlaybackTrackingFallback = !song.isLocal && !song.isUploaded && !song.isPodcast && !song.id.startsWith("local_"),
-        ).withCachedFormat(database.dao().format(song.id).first())
+                        else -> {
+                            File(entry.filePath).toUri().toString()
+                        }
+                    },
+                headers = emptyMap(),
+                loudnessDb = null,
+                expiresAt = null,
+                contentLengthBytes = fileSize.takeIf { it >= 0L },
+                clientName = "local",
+                profileId = CACHED_AUDIO_PROFILE_ID,
+                requireBoundedRange = false,
+                allowPlaybackTrackingFallback = !song.isLocal && !song.isUploaded && !song.isPodcast && !song.id.startsWith("local_"),
+            ).withCachedFormat(database.dao().format(song.id).first())
+        // [ZnipeTubeNext]
+        return if (includeVideo && entry.kind == KIND_DOWNLOAD) {
+            znipeVideoStore?.attachOfflineVideo(song.id, base) ?: base
+        } else {
+            base
+        }
+    }
 
     suspend fun prefetchPlayback(resource: PlaybackResource) {
         try {
@@ -481,7 +494,12 @@ class AudioCacheManager(
             clearAudio(KIND_CACHE)
         }
 
-    suspend fun clearDownloads() = clearAudio(KIND_DOWNLOAD)
+    suspend fun clearDownloads(): Boolean {
+        val audioCleared = clearAudio(KIND_DOWNLOAD)
+        // [ZnipeTubeNext]
+        val videosCleared = znipeVideoStore?.clearAll() ?: true
+        return audioCleared && videosCleared
+    }
 
     private suspend fun clearAudio(kind: String) =
         withContext(Dispatchers.IO) {
@@ -493,7 +511,12 @@ class AudioCacheManager(
             }
         }
 
-    suspend fun removeDownload(songId: String): Boolean = removeAudio(songId, KIND_DOWNLOAD)
+    suspend fun removeDownload(songId: String): Boolean {
+        val audioRemoved = removeAudio(songId, KIND_DOWNLOAD)
+        // [ZnipeTubeNext]
+        val videoRemoved = znipeVideoStore?.deleteVideo(songId) ?: false
+        return audioRemoved || videoRemoved
+    }
 
     // A corrupt cached file fails on every play; dropping it lets the next play stream and cache again.
     suspend fun removeCorruptCache(songId: String): Boolean = removeAudio(songId, KIND_CACHE)

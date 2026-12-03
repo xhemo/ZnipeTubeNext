@@ -238,6 +238,9 @@ fun VintageClassicActionButtons(
     onButtonColor: Color,
     modifier: Modifier = Modifier,
     showExpandButton: Boolean = true,
+    // [ZnipeTubeNext]
+    addToPlaylistDescription: String = "",
+    onAddToPlaylist: (() -> Unit)? = null,
 ) {
     val isTv = LocalIsTv.current
     Row(
@@ -265,6 +268,17 @@ fun VintageClassicActionButtons(
                     onButtonColor = onButtonColor,
                 )
             }
+        }
+
+        // [ZnipeTubeNext] Direct "Add to playlist" button in classic player.
+        if (onAddToPlaylist != null && !isLyricsVisible && !isTv) {
+            VintageCircleButton(
+                icon = MetrolistIcons.AutoMirrored.Outlined.PlaylistAdd,
+                description = addToPlaylistDescription,
+                onClick = onAddToPlaylist,
+                buttonColor = buttonColor,
+                onButtonColor = onButtonColor,
+            )
         }
 
         AnimatedContent(targetState = isLyricsVisible, label = "VintageSecondAction") { showLyrics ->

@@ -111,6 +111,7 @@ import com.metrolist.shared.api.lyrics.LyricsUtils
 import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.action_like
+import com.metrolist.shared.generated.resources.add_to_playlist
 import com.metrolist.shared.generated.resources.album_art
 import com.metrolist.shared.generated.resources.cast
 import com.metrolist.shared.generated.resources.close
@@ -241,6 +242,8 @@ internal fun TabletPlayerContent(
     isVideoModeResolving: Boolean,
     usesFullscreenThumbnail: Boolean = false,
     usesCanvasThumbnail: Boolean = false,
+    // [ZnipeTubeNext]
+    onAddToPlaylist: (() -> Unit)? = null,
 ) {
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
@@ -653,6 +656,7 @@ internal fun TabletPlayerContent(
                         controlHeight = if (compactHeight) 48.dp else 56.dp,
                         touchTarget = if (compactWidth) 40.dp else 48.dp,
                         buttonOrder = playerBottomButtonOrder(isTv),
+                        onAddToPlaylist = onAddToPlaylist,
                     )
                 }
             }
@@ -910,6 +914,8 @@ internal fun LandscapePlayerContent(
     isVideoModeResolving: Boolean = false,
     usesFullscreenThumbnail: Boolean = false,
     usesCanvasThumbnail: Boolean = false,
+    // [ZnipeTubeNext]
+    onAddToPlaylist: (() -> Unit)? = null,
 ) {
     val repeatMode = uiState.repeatMode
     val isShuffleOn = uiState.isShuffleOn
@@ -1093,6 +1099,34 @@ internal fun LandscapePlayerContent(
                             touchTarget = if (compactHeight) 36.dp else 40.dp,
                             buttonOrder = playerBottomButtonOrder(isTv),
                         )
+
+                        // [ZnipeTubeNext] Direct "Add to playlist" button in landscape player.
+                        if (onAddToPlaylist != null) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            FilledIconButton(
+                                onClick = {
+                                    hapticManager.perform(HapticEvent.PRESS)
+                                    onAddToPlaylist()
+                                },
+                                shapes = IconButtonDefaults.shapes(shape = CircleShape),
+                                colors =
+                                    IconButtonDefaults.filledIconButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    ),
+                                modifier =
+                                    Modifier
+                                        .size(if (compactHeight) 36.dp else 40.dp)
+                                        .tvFocusHighlight(CircleShape, bringIntoView = false)
+                                        .playerControlBlend(),
+                            ) {
+                                Icon(
+                                    MetrolistIcons.AutoMirrored.Outlined.PlaylistAdd,
+                                    contentDescription = stringResource(Res.string.add_to_playlist),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
 
                         overflowButton()
                     }
@@ -1486,6 +1520,8 @@ internal fun LandscapePlayerContent(
                                         buttonColor = controlsColor,
                                         onButtonColor = vintageOnButtonColor(controlsColor),
                                         showExpandButton = false,
+                                        addToPlaylistDescription = stringResource(Res.string.add_to_playlist),
+                                        onAddToPlaylist = onAddToPlaylist,
                                     )
                                 } else {
                                     PlayerActionButtons(

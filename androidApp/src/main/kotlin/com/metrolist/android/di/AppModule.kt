@@ -32,6 +32,8 @@ import com.metrolist.shared.youtube.logging.MetrolistInnerTubeLogger
 import com.metrolist.shared.youtube.playback.DefaultStreamResolver
 import com.metrolist.shared.youtube.playback.LocalAudioSource
 import com.metrolist.shared.youtube.strategy.ClientHealthTracker
+import com.znipe.tubenext.download.ZnipeVideoDownloadStore
+import com.znipe.tubenext.download.ZnipeVideoDownloader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -53,10 +55,26 @@ val appModule =
             get<MusicDatabase>().dao()
         }
 
+        // [ZnipeTubeNext]
+        single<ZnipeVideoDownloadStore> {
+            ZnipeVideoDownloadStore(
+                context = androidContext(),
+            )
+        }
+
+        // [ZnipeTubeNext]
+        single<ZnipeVideoDownloader> {
+            ZnipeVideoDownloader(
+                context = androidContext(),
+                videoStore = get(),
+            )
+        }
+
         single<AudioCacheManager> {
             AudioCacheManager(
                 context = androidContext(),
                 database = get(),
+                znipeVideoStore = get(),
             )
         }
 
@@ -72,6 +90,8 @@ val appModule =
                 context = androidContext(),
                 audioCacheManager = get(),
                 database = get(),
+                znipeVideoStore = get(),
+                znipeVideoDownloader = get(),
             )
         }
 

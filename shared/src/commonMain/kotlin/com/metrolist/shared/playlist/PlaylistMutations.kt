@@ -12,6 +12,7 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.canEdit
 import com.metrolist.shared.playlist.LibraryDeletionTracker
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
+import com.znipe.tubenext.ZnipePlaylistEvents
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -536,7 +537,11 @@ suspend fun addSongsToLocalPlaylist(
                 } catch (error: Exception) {
                     PlaylistAddBatchResult(0, error)
                 }
-            if (result.addedCount > 0) PlaylistChanges.notifyChanged(playlistId)
+            if (result.addedCount > 0) {
+                PlaylistChanges.notifyChanged(playlistId)
+                // [ZnipeTubeNext]
+                ZnipePlaylistEvents.notifySongsAdded(songs.take(result.addedCount))
+            }
             result
         }
     }
@@ -594,6 +599,8 @@ suspend fun addSongToStoredPlaylist(
                 )
             }
             PlaylistChanges.notifyChanged(remoteId ?: targetLocalId)
+            // [ZnipeTubeNext]
+            ZnipePlaylistEvents.notifySongsAdded(listOf(song))
         }
     }
 

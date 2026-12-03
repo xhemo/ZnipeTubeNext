@@ -93,6 +93,7 @@ import com.metrolist.shared.api.PlaylistRemovalFailedException
 import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.api.playlistRecommendationBatch
 import com.metrolist.shared.db.MusicDatabase
+import com.metrolist.shared.db.entities.KIND_DOWNLOAD
 import com.metrolist.shared.db.isHistoryPlaylistId
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.action_cannot_be_undone
@@ -126,6 +127,8 @@ import com.metrolist.shared.generated.resources.retry
 import com.metrolist.shared.generated.resources.save
 import com.metrolist.shared.generated.resources.share_playlist
 import com.metrolist.shared.generated.resources.suggestions
+import com.metrolist.shared.generated.resources.znipe_remove_and_delete_downloads
+import com.metrolist.shared.generated.resources.znipe_select_songs
 import com.metrolist.shared.model.PlaylistPresentationOptions
 import com.metrolist.shared.model.PlaylistSongSort
 import com.metrolist.shared.model.SongItem
@@ -170,6 +173,9 @@ import com.metrolist.shared.ui.theme.uiEnhanced
 import com.metrolist.shared.ui.tv.tvFocusHighlight
 import com.metrolist.shared.utils.ArtworkPrefetchWindow
 import com.metrolist.shared.utils.ShareUrls
+import com.znipe.tubenext.download.ZnipeVideoDownloadStore
+import com.znipe.tubenext.playlist.ZnipePlaylistDownloadCard
+import com.znipe.tubenext.playlist.computePlaylistDownloadStats
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -228,8 +234,31 @@ fun PlaylistScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val downloadManager: SongDownloadManager = koinInject()
+    // [ZnipeTubeNext]
+    val database: MusicDatabase = koinInject()
+    val znipeVideoStore: ZnipeVideoDownloadStore = koinInject()
     val imageLoader: ImageLoader = koinInject()
     val requireDownloadNotifications = rememberDownloadPermissionGate()
+    // [ZnipeTubeNext] Reactive playlist download stats (songs, 1080p videos, MB/GB).
+    val downloadedAudioEntries by
+        remember(database) { database.dao().cachedAudioByKind(KIND_DOWNLOAD) }
+            .collectAsState(initial = emptyList())
+    val downloadedVideos by znipeVideoStore.videos.collectAsState()
+    val downloadRequests by downloadManager.requests.collectAsState()
+    val audioSizesById =
+        remember(downloadedAudioEntries) {
+            downloadedAudioEntries.associate { it.songId to it.fileSize }
+        }
+    val playlistStats =
+        remember(durationSongs, songs, playlistTrackCount, audioSizesById, downloadedVideos, downloadRequests) {
+            computePlaylistDownloadStats(
+                songs = durationSongs.ifEmpty { songs },
+                totalTrackCount = playlistTrackCount,
+                audioSizesById = audioSizesById,
+                videosById = downloadedVideos,
+                requests = downloadRequests,
+            )
+        }
     val currentSong by playerConnection?.currentSong?.collectAsState(initial = null)
         ?: remember { mutableStateOf(null) }
     val isPlaying by playerConnection?.isPlaying?.collectAsState(initial = false)
@@ -646,12 +675,41 @@ fun PlaylistScreen(
         }
     }
 
+    // [ZnipeTubeNext] Download whole playlist as 1080p video + audio in parallel.
+    fun downloadAllPlaylistWithVideo() {
+        requireDownloadNotifications {
+            viewModel.withAllSongs { all ->
+                val queued = downloadManager.downloadAllWithVideo(all)
+                val total = all.distinctBy { it.id }.size
+                Toast
+                    .makeText(
+                        context,
+                        getPluralString(Res.plurals.queued_songs, total, queued, total),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+            }
+        }
+    }
+
+    // [ZnipeTubeNext] Remove songs from playlist and immediately delete local audio + video downloads.
+    fun removeSongsAndDownloads(targetSongs: List<SongItem>) {
+        if (targetSongs.isEmpty()) return
+        viewModel.removeSongs(targetSongs)
+        val uniqueSongs = targetSongs.distinctBy { it.id }
+        coroutineScope.launch(Dispatchers.IO) {
+            uniqueSongs.forEach { song ->
+                downloadManager.removeDownload(song)
+            }
+        }
+    }
+
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val isTopBarCollapsed by remember(scrollBehavior) { derivedStateOf { scrollBehavior.state.overlappedFraction > 0.5f } }
     val miniPlayerInset = LocalMiniPlayerBottomInset.current
 
     val selectionBar: @Composable () -> Unit = {
         val displayedKeys = displayedSongs.map(::occurrenceKey)
+        val removeAndDeleteLabel = stringResource(Res.string.znipe_remove_and_delete_downloads)
         SongSelectionControls(
             selectedCount = selectedSongs.size,
             selectedSongs = selectedSongs,
@@ -664,10 +722,11 @@ fun PlaylistScreen(
             onAddToQueue = { playerConnection?.addToQueue(selectedSongs) },
             onDownload = { downloadSongs(selectedSongs) },
             onAddToPlaylist = { addToPlaylist(selectedSongs) },
+            removeLabel = removeAndDeleteLabel,
             onRemove =
                 if (isEditablePlaylist) {
                     {
-                        viewModel.removeSongs(selectedSongs)
+                        removeSongsAndDownloads(selectedSongs)
                         selection.exit()
                     }
                 } else {
@@ -712,6 +771,19 @@ fun PlaylistScreen(
                         }
                     },
                     actions = {
+                        // [ZnipeTubeNext] Quick-enter multi-select mode to batch remove songs & downloads.
+                        if (isEditablePlaylist && displayedSongs.isNotEmpty() && !reorderMode) {
+                            IconButton(
+                                modifier = Modifier.tvFocusHighlight(CircleShape),
+                                onClick = { selection.enter() },
+                                shapes = IconButtonDefaults.shapes(),
+                            ) {
+                                Icon(
+                                    MetrolistIcons.Outlined.LibraryAddCheck,
+                                    contentDescription = stringResource(Res.string.znipe_select_songs),
+                                )
+                            }
+                        }
                         IconButton(
                             modifier = Modifier.tvFocusHighlight(CircleShape).navigationPopupSource(),
                             onClick = { showMenu = true },
@@ -923,6 +995,13 @@ fun PlaylistScreen(
                         },
                     onMoreOptions = { showMenu = true },
                     onAddSong = if (isEditablePlaylist) ({ showAddSongSheet = true }) else null,
+                    // [ZnipeTubeNext] Playlist 1080p download-all button and live MB/GB + song stats.
+                    aboveOrderControls = {
+                        ZnipePlaylistDownloadCard(
+                            stats = playlistStats,
+                            onDownloadAllVideo = ::downloadAllPlaylistWithVideo,
+                        )
+                    },
                     orderControls = {
                         PlaylistOrderControls(
                             text = playlistOrderControlsText(),
@@ -1324,8 +1403,8 @@ fun PlaylistScreen(
                 onDownload = { downloadSongs(listOf(song)) },
                 onGoToAlbum = song.album?.id?.let { albumId -> { onAlbumClick(albumId) } },
                 onGoToArtist = onArtistClick,
-                onRemove = if (isEditablePlaylist) ({ viewModel.removeSong(song) }) else null,
-                removeLabel = stringResource(Res.string.remove_from_playlist),
+                onRemove = if (isEditablePlaylist) ({ removeSongsAndDownloads(listOf(song)) }) else null,
+                removeLabel = stringResource(Res.string.znipe_remove_and_delete_downloads),
             )
         }
     }

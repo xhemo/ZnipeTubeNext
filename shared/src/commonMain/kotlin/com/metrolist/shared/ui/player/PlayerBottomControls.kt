@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metrolist.shared.constants.QueuePeekHeight
 import com.metrolist.shared.generated.resources.Res
+import com.metrolist.shared.generated.resources.add_to_playlist
 import com.metrolist.shared.generated.resources.collapse
 import com.metrolist.shared.generated.resources.hours
 import com.metrolist.shared.generated.resources.hours_and_minutes
@@ -117,6 +118,8 @@ internal fun PlayerBottomControls(
     touchTarget: Dp = 40.dp,
     showQueueHandle: Boolean = true,
     buttonOrder: List<PlayerBottomButton>? = null,
+    // [ZnipeTubeNext]
+    onAddToPlaylist: (() -> Unit)? = null,
 ) {
     val hapticManager = rememberMetrolistHaptics()
     val playerConnection = LocalPlayerSession.current
@@ -290,6 +293,33 @@ internal fun PlayerBottomControls(
                             contentDescription = stringResource(if (volume > 0.01f) Res.string.mute else Res.string.unmute),
                             modifier = Modifier.size(22.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                // [ZnipeTubeNext] Direct "Add to playlist" button right beside the 3-dots menu.
+                if (onAddToPlaylist != null) {
+                    FilledTonalIconButton(
+                        onClick = {
+                            hapticManager.perform(HapticEvent.PRESS)
+                            onAddToPlaylist()
+                        },
+                        shapes = IconButtonDefaults.shapes(shape = CircleShape),
+                        modifier =
+                            Modifier
+                                .size(touchTarget)
+                                .focusedPlayerBorder(CircleShape)
+                                .playerControlBlend(),
+                        colors =
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = playerInactiveControlContainerColor(),
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            ),
+                    ) {
+                        Icon(
+                            MetrolistIcons.AutoMirrored.Outlined.PlaylistAdd,
+                            contentDescription = stringResource(Res.string.add_to_playlist),
+                            modifier = Modifier.size(22.dp),
                         )
                     }
                 }

@@ -43,6 +43,7 @@ import com.metrolist.shared.generated.resources.you
 import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.model.PlaylistPresentation
 import com.metrolist.shared.model.PlaylistPresentationOptions
+import com.znipe.tubenext.ZnipePlaylistEvents
 import com.metrolist.shared.model.PlaylistSongSort
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isSyncablePlaylistId
@@ -651,6 +652,8 @@ class PlaylistViewModel(
                             if (_playlistId.value == playlistId) loadLocalPlaylist(playlistId, preferBrowseId = true)
                         } else if (remoteId != null) {
                             repositoryProvider().addToPlaylist(remoteId, song.id, allowDuplicate = allowDuplicate).getOrThrow()
+                            // [ZnipeTubeNext]
+                            ZnipePlaylistEvents.notifySongsAdded(listOf(song))
                         }
                         if (remoteId != null && _playlistId.value == playlistId) loadPlaylist(remoteId, forceRefresh = true)
                     }

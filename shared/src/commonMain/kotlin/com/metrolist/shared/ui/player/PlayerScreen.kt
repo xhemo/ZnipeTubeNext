@@ -172,6 +172,7 @@ import com.metrolist.shared.cast.CastState
 import com.metrolist.shared.constants.QueuePeekHeight
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.action_like
+import com.metrolist.shared.generated.resources.add_to_playlist
 import com.metrolist.shared.generated.resources.album_art
 import com.metrolist.shared.generated.resources.cast
 import com.metrolist.shared.generated.resources.collapse
@@ -900,6 +901,12 @@ fun PlayerScreen(
     val isVideoViewerVisible by playerConnection?.isVideoViewerVisible?.collectWhilePlayerActive(isPlayerContentVisible && isScreenVisible)
         ?: remember { mutableStateOf(true) }
     val isListenTogetherGuest = platform.isListenTogetherGuest()
+    // [ZnipeTubeNext] Direct "Add to playlist" button in player controls.
+    val addToPlaylist = platform.rememberPlaylistAdder()
+    val onAddCurrentToPlaylist: (() -> Unit)? =
+        currentSong
+            ?.takeIf { displaysPlayingSong && !isListenTogetherGuest }
+            ?.let { song -> { addToPlaylist(listOf(song.toSongItem())) } }
     val castState by playerConnection?.castState?.collectWhilePlayerActive(isPlayerContentVisible && isScreenVisible) ?: remember {
         mutableStateOf(
             CastState(),
@@ -1671,6 +1678,7 @@ fun PlayerScreen(
                                 onOpenCast = openCastDialog,
                                 isCasting = castState.isConnected,
                                 isBuffering = castState.isBuffering,
+                                onAddToPlaylist = onAddCurrentToPlaylist,
                             )
                         } else if (useLandscapeLayout) {
                             if (useTabletLayout || landscapeQueueVisible) {
@@ -1720,6 +1728,7 @@ fun PlayerScreen(
                                     isVideoModeResolving = isVideoModeResolving,
                                     usesFullscreenThumbnail = showFullscreenThumbnailBackground,
                                     usesCanvasThumbnail = usesCanvasThumbnail,
+                                    onAddToPlaylist = onAddCurrentToPlaylist,
                                 )
                             } else {
                                 LandscapePlayerContent(
@@ -1766,6 +1775,7 @@ fun PlayerScreen(
                                     isVideoModeResolving = isVideoModeResolving,
                                     usesFullscreenThumbnail = showFullscreenThumbnailBackground,
                                     usesCanvasThumbnail = usesCanvasThumbnail,
+                                    onAddToPlaylist = onAddCurrentToPlaylist,
                                 )
                             }
                         } else {
@@ -2601,6 +2611,8 @@ fun PlayerScreen(
                                                 },
                                                 buttonColor = metadataColor,
                                                 onButtonColor = vintageOnButtonColor(metadataColor),
+                                                addToPlaylistDescription = stringResource(Res.string.add_to_playlist),
+                                                onAddToPlaylist = onAddCurrentToPlaylist,
                                             )
                                         } else {
                                             PlayerActionRow(
@@ -2955,6 +2967,7 @@ fun PlayerScreen(
                                             showSleepTimerButton = !playerActionsAtBottom,
                                             compactHandleSpace = usesCompactQueuePeek,
                                             buttonOrder = playerBottomButtonOrder(isTv),
+                                            onAddToPlaylist = onAddCurrentToPlaylist,
                                         )
                                     }
                                 },

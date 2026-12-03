@@ -70,6 +70,7 @@ import com.metrolist.android.widget.WidgetControls
 import com.metrolist.android.widget.sampleWidgetProgress
 import com.metrolist.android.widget.shouldSampleWidgetProgress
 import com.metrolist.android.widget.widgetScreenInteractive
+import com.znipe.tubenext.download.ZnipeVideoDownloadStore
 import com.metrolist.innertubex.extraction.TokenProvider
 import com.metrolist.shared.BuildConfig
 import com.metrolist.shared.api.PlaylistPage
@@ -305,6 +306,8 @@ class MusicService :
     private val streamResolver: StreamResolver by inject()
     private val tokenProvider: TokenProvider by inject()
     private val audioCacheManager: AudioCacheManager by inject()
+    // [ZnipeTubeNext]
+    private val znipeVideoStore: ZnipeVideoDownloadStore by inject()
     private val musicVideoResolver: MusicVideoResolver by inject()
     private val database: MusicDatabase by inject()
     private val widgetManager: MetrolistWidgetManager by inject()
@@ -667,6 +670,8 @@ class MusicService :
                 fetchPlaybackResource = { song, wantVideo -> fetchPlaybackResource(song, wantVideo).resource },
                 onError = ::showPlaybackErrorToast,
                 isDownloaded = audioCacheManager::isDownloaded,
+                // [ZnipeTubeNext]
+                hasDownloadedVideo = znipeVideoStore::hasVideo,
             )
         player.onPreloadedPlaybackCommitted = videoMode::onPreloadedPlaybackCommitted
         automotiveLibrary = AutomotiveMediaLibrary(this, database)
@@ -3194,10 +3199,11 @@ class MusicService :
     ): PlaybackFetchResult =
         withContext(Dispatchers.IO) {
             val connected = PlaybackNetworkStateStore.current.connected
-            // Video mode stays on across songs, but a plain song has no video of its own, so its saved file wins.
-            val skipSavedAudio = wantVideo && connected && (song.isVideoSong || song.isPodcast)
-            cachedAudioResource(skipSavedAudio) { audioCacheManager.getCachedPlaybackResource(song) }
-                ?.let { return@withContext PlaybackFetchResult(resource = it) }
+            // [ZnipeTubeNext] Prefer locally stored audio + 1080p video before resolving online.
+            val cached = audioCacheManager.getCachedPlaybackResource(song, includeVideo = wantVideo)
+            if (cached != null && (!wantVideo || cached.hasVideo || !connected)) {
+                return@withContext PlaybackFetchResult(resource = cached)
+            }
             if (!connected && !song.isLocal && !song.id.startsWith("local_")) return@withContext PlaybackFetchResult()
             val hints = song.toAndroidContentHints(wantVideo = wantVideo)
             Timber.tag(MUSIC_VIDEO_TAG).d(
