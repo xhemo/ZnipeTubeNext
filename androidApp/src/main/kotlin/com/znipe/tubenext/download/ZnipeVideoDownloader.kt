@@ -12,11 +12,15 @@ import com.metrolist.android.playback.withCancellableAudioCall
 import com.metrolist.android.playback.withSabrDownloadControl
 import com.metrolist.innertubex.extraction.ContentHints
 import com.metrolist.innertubex.sabr.ExperimentalSabrApi
+import com.metrolist.innertubex.sabr.SabrChunk
 import com.metrolist.innertubex.sabr.SabrVideoStream
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.network.sharedOkHttpClient
 import com.metrolist.shared.playback.IncompleteAudioDownloadException
+import com.metrolist.shared.playback.PlaybackFailureClassifier
+import com.metrolist.shared.playback.TokenlessStreamRenewal
+import com.metrolist.shared.playback.findPlaybackHttpStatusCode
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.youtube.extraction.models.toContentHints
@@ -28,7 +32,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -46,29 +52,51 @@ class ZnipeVideoDownloader(
         song: SongItem,
         audioCacheManager: AudioCacheManager,
         control: AudioDownloadControl? = null,
-        resolveResource: suspend (SongItem, Boolean) -> PlaybackResource? = ::resolveVideoResource,
+        resolveResource: (suspend (SongItem, Boolean) -> PlaybackResource?)? = null,
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit = { _, _ -> },
     ) = withContext(Dispatchers.IO) {
-        val hasAudio = audioCacheManager.isDownloaded(song.id)
-        val hasVideo = videoStore.hasVideo(song.id)
-        if (hasAudio && hasVideo) return@withContext
+        if (!audioCacheManager.isDownloaded(song.id)) {
+            runCatching { audioCacheManager.downloadCachedSong(song, control) }
+        }
+        if (audioCacheManager.isDownloaded(song.id) && videoStore.hasVideo(song.id)) return@withContext
 
+        val excludedProfiles = mutableSetOf<String>()
         var lastFailure: Exception? = null
         repeat(DOWNLOAD_ATTEMPTS) { attempt ->
+            currentCoroutineContext().ensureActive()
+            control?.awaitIfPaused()
+            if (control?.isCancelled == true) throw CancellationException("Download cancelled")
+
+            if (attempt > 0) {
+                delay(RETRY_BACKOFF_MS.getOrElse(attempt - 1) { RETRY_BACKOFF_MS.last() })
+                currentCoroutineContext().ensureActive()
+                control?.awaitIfPaused()
+                if (control?.isCancelled == true) throw CancellationException("Download cancelled")
+            }
+
             val refresh = attempt > 0
-            val resource =
-                try {
-                    resolveResource(song, refresh)
-                        ?: throw DownloadTransferException(IllegalStateException("Unable to resolve stream for ${song.id}"))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (control?.isCancelled == true) throw e
-                    lastFailure = e
-                    return@repeat
-                }
+            val preferSabr = attempt >= DOWNLOAD_ATTEMPTS - 1
+            var resolvedResource: PlaybackResource? = null
+            var resolvedHints = song.toContentHints(wantVideo = !song.isPodcast).forVideoDownload1080p(preferSabr = preferSabr)
 
             try {
+                val resolved =
+                    if (resolveResource != null) {
+                        resolveResource(song, refresh)?.let { it to resolvedHints }
+                    } else {
+                        resolveVideoResourceInternal(
+                            song = song,
+                            refresh = refresh,
+                            preferSabr = preferSabr,
+                            excludedProfiles = excludedProfiles.toSet(),
+                        )
+                    }
+                        ?: throw DownloadTransferException(IllegalStateException("Unable to resolve stream for ${song.id}"))
+
+                val resource = resolved.first
+                resolvedResource = resource
+                resolvedHints = resolved.second
+
                 val needAudio = !audioCacheManager.isDownloaded(song.id)
                 val needVideo = !videoStore.hasVideo(song.id) && resource.hasVideo
 
@@ -98,37 +126,31 @@ class ZnipeVideoDownloader(
                     onProgress(down, total)
                 }
 
-                coroutineScope {
-                    val audioJob =
-                        if (needAudio) {
-                            async {
-                                audioCacheManager.downloadSong(
-                                    song = song,
-                                    resource = resource,
-                                    control = control,
-                                ) { downloaded, total ->
-                                    audioDownloaded.set(downloaded)
-                                    if (total != null && total > 0L) audioTotal.set(total)
-                                    reportCombinedProgress()
-                                }
-                            }
-                        } else {
-                            null
-                        }
-                    val videoJob =
-                        if (needVideo) {
-                            async {
-                                downloadVideoTrack(song, resource, control) { downloaded, total ->
-                                    videoDownloaded.set(downloaded)
-                                    if (total != null && total > 0L) videoTotal.set(total)
-                                    reportCombinedProgress()
-                                }
-                            }
-                        } else {
-                            null
-                        }
-                    audioJob?.await()
-                    videoJob?.await()
+                // Download audio first, then 1080p video sequentially to avoid YouTube concurrency throttling
+                // and preserve already-completed audio across video retries.
+                if (needAudio) {
+                    audioCacheManager.downloadSong(
+                        song = song,
+                        resource = resource,
+                        control = control,
+                    ) { downloaded, total ->
+                        audioDownloaded.set(downloaded)
+                        if (total != null && total > 0L) audioTotal.set(total)
+                        reportCombinedProgress()
+                    }
+                    audioDownloaded.set(maxOf(audioDownloaded.get(), audioTotal.get()))
+                }
+
+                currentCoroutineContext().ensureActive()
+                control?.awaitIfPaused()
+                if (control?.isCancelled == true) throw CancellationException("Download cancelled")
+
+                if (needVideo) {
+                    downloadVideoTrack(song, resource, control) { downloaded, total ->
+                        videoDownloaded.set(downloaded)
+                        if (total != null && total > 0L) videoTotal.set(total)
+                        reportCombinedProgress()
+                    }
                 }
                 return@withContext
             } catch (e: CancellationException) {
@@ -136,7 +158,30 @@ class ZnipeVideoDownloader(
             } catch (e: Exception) {
                 if (control?.isCancelled == true) throw e
                 lastFailure = e
-                Timber.tag(TAG).w(e, "1080p download attempt %d failed songId=%s", attempt + 1, song.id)
+                val failedResource = resolvedResource
+                if (failedResource != null) {
+                    if (failedResource.profileId.isNotBlank() && failedResource.profileId != "unknown") {
+                        excludedProfiles.add(failedResource.profileId)
+                    }
+                    runCatching {
+                        GlobalYouTubeRepository.streamResolver?.reportPlaybackFailure(
+                            videoId = failedResource.musicVideoId ?: failedResource.videoId,
+                            clientName = failedResource.clientName,
+                            responseCode = e.findPlaybackHttpStatusCode(),
+                            profileId = failedResource.profileId,
+                            hints = resolvedHints,
+                            category = PlaybackFailureClassifier.fromThrowable(e),
+                        )
+                    }
+                }
+                Timber.tag(TAG).w(
+                    e,
+                    "1080p download attempt %d/%d failed songId=%s profile=%s",
+                    attempt + 1,
+                    DOWNLOAD_ATTEMPTS,
+                    song.id,
+                    failedResource?.profileId,
+                )
             }
         }
         throw lastFailure ?: DownloadTransferException(IllegalStateException("Download failed for ${song.id}"))
@@ -145,28 +190,73 @@ class ZnipeVideoDownloader(
     suspend fun resolveVideoResource(
         song: SongItem,
         refresh: Boolean,
-    ): PlaybackResource? {
+    ): PlaybackResource? =
+        resolveVideoResourceInternal(
+            song = song,
+            refresh = refresh,
+            preferSabr = false,
+            excludedProfiles = emptySet(),
+        )?.first
+
+    private suspend fun resolveVideoResourceInternal(
+        song: SongItem,
+        refresh: Boolean,
+        preferSabr: Boolean,
+        excludedProfiles: Set<String>,
+    ): Pair<PlaybackResource, ContentHints>? {
         val resolver = GlobalYouTubeRepository.streamResolver ?: return null
         val quality = playbackAudioQuality()
-        val hints1080 = song.toContentHints(wantVideo = !song.isPodcast).forVideoDownload1080p(preferSabr = refresh)
+        val hints1080 = song.toContentHints(wantVideo = !song.isPodcast).forVideoDownload1080p(preferSabr = preferSabr)
 
-        val primary =
-            runCatching {
-                resolver.resolveRemote(song.id, hints1080, quality, sourceSong = song, refresh = refresh)
-            }.getOrNull()
-        if (primary != null && primary.hasVideo) return primary
-
-        if (!song.isPodcast) {
-            val directVideo =
+        suspend fun attemptResolve(
+            targetExcluded: Set<String>,
+            forceRefresh: Boolean,
+        ): Pair<PlaybackResource, ContentHints>? {
+            val primary =
                 runCatching {
-                    resolver.resolveRemote(song.id, hints1080, quality, sourceSong = null, refresh = refresh)
+                    resolver.resolveRemote(
+                        song.id,
+                        hints1080,
+                        quality,
+                        sourceSong = song,
+                        refresh = forceRefresh,
+                        excludedProfiles = targetExcluded,
+                    )
                 }.getOrNull()
-            if (directVideo != null && directVideo.hasVideo) return directVideo
+            if (primary != null && primary.hasVideo) return primary to hints1080
+
+            if (!song.isPodcast) {
+                val directVideo =
+                    runCatching {
+                        resolver.resolveRemote(
+                            song.id,
+                            hints1080,
+                            quality,
+                            sourceSong = null,
+                            refresh = forceRefresh,
+                            excludedProfiles = targetExcluded,
+                        )
+                    }.getOrNull()
+                if (directVideo != null && directVideo.hasVideo) return directVideo to hints1080
+            }
+
+            if (primary != null) return primary to hints1080
+            val audioHints = song.toContentHints().forAudioDownload(preferSabr = preferSabr)
+            return runCatching {
+                resolver.resolveRemote(
+                    song.id,
+                    audioHints,
+                    quality,
+                    sourceSong = song,
+                    refresh = forceRefresh,
+                    excludedProfiles = targetExcluded,
+                )
+            }.getOrNull()?.let { it to audioHints }
         }
 
-        if (primary != null) return primary
-        val audioHints = song.toContentHints().forAudioDownload(preferSabr = refresh)
-        return resolver.resolveRemote(song.id, audioHints, quality, sourceSong = song, refresh = refresh)
+        val result = attemptResolve(excludedProfiles, refresh)
+        if (result != null || excludedProfiles.isEmpty()) return result
+        return attemptResolve(emptySet(), true)
     }
 
     @OptIn(ExperimentalSabrApi::class)
@@ -213,47 +303,88 @@ class ZnipeVideoDownloader(
         control: AudioDownloadControl?,
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit,
     ): String {
-        val bootstrap = requireNotNull(resource.sabrVideoBootstrap)
-        val expectedLength = bootstrap.selectedVideoContentLengthBytes ?: resource.videoContentLengthBytes
+        val initialBootstrap = requireNotNull(resource.sabrVideoBootstrap)
+        val expectedLength = initialBootstrap.selectedVideoContentLengthBytes ?: resource.videoContentLengthBytes
         val spaceBudget = DownloadSpaceBudget(MIN_FREE_SPACE_BYTES) { tempFile.parentFile?.usableSpace ?: 0L }
+        var current = resource
         var written = 0L
         var positionMs = 0L
         var lastProgressBytes = 0L
+        var renewed = false
 
         withSabrDownloadControl(control) {
             tempFile.outputStream().buffered().use { output ->
-                SabrVideoStream(
-                    httpClient = GlobalYouTube.client,
-                    bootstrap = bootstrap,
-                    playbackPositionMs = { positionMs },
-                    initialPlayerTimeMs = 0L,
-                    logger = MetrolistInnerTubeLogger,
-                ).chunks().collect { chunk ->
-                    currentCoroutineContext().ensureActive()
-                    control?.awaitIfPaused()
-                    if (control?.isCancelled == true) error("Download cancelled")
-                    if (chunk.startRange > written) {
-                        throw IncompleteAudioDownloadException("SABR video download has a byte gap")
+                while (true) {
+                    val currentBootstrap = requireNotNull(current.sabrVideoBootstrap)
+                    val sessionStartMs = positionMs
+                    var needsRenewal = false
+
+                    SabrVideoStream(
+                        httpClient = GlobalYouTube.client,
+                        bootstrap = currentBootstrap,
+                        playbackPositionMs = { positionMs },
+                        initialPlayerTimeMs = sessionStartMs,
+                        logger = MetrolistInnerTubeLogger,
+                    ).chunks()
+                        .transformWhile<SabrChunk, Unit> { chunk ->
+                            currentCoroutineContext().ensureActive()
+                            control?.awaitIfPaused()
+                            if (control?.isCancelled == true) error("Download cancelled")
+                            if (chunk.startRange > written || (!renewed && chunk.startRange != written)) {
+                                throw IncompleteAudioDownloadException("SABR video download has a gap or overlapping bytes")
+                            }
+                            if (chunk.endRangeExclusive > written) {
+                                val overlap = (written - chunk.startRange).toInt().coerceAtLeast(0)
+                                val count = chunk.data.size - overlap
+                                if (count > 0) {
+                                    spaceBudget.beforeWrite(count)
+                                    output.write(chunk.data, overlap, count)
+                                    written += count
+                                }
+                                val start = chunk.startMs
+                                val duration = chunk.durationMs
+                                if (start != null && duration != null && start >= 0L && duration >= 0L && start <= Long.MAX_VALUE - duration) {
+                                    positionMs = maxOf(positionMs, start + duration)
+                                }
+                                if (written - lastProgressBytes >= PROGRESS_STEP_BYTES) {
+                                    lastProgressBytes = written
+                                    onProgress(written, expectedLength)
+                                }
+                            }
+                            val expectedForCurrent =
+                                currentBootstrap.selectedVideoContentLengthBytes ?: current.videoContentLengthBytes
+                            needsRenewal =
+                                TokenlessStreamRenewal.needsRenewal(current) &&
+                                positionMs - sessionStartMs >= TokenlessStreamRenewal.RENEW_AFTER_MEDIA_MS &&
+                                positionMs < currentBootstrap.durationMs &&
+                                written != expectedForCurrent
+                            !needsRenewal
+                        }.collect {}
+
+                    if (!needsRenewal) break
+
+                    val resolver =
+                        GlobalYouTubeRepository.streamResolver
+                            ?: throw IncompleteAudioDownloadException("SABR video download renewal is unavailable")
+                    val renewHints =
+                        ContentHints(
+                            wantVideo = true,
+                            maxVideoHeight = DEFAULT_TARGET_HEIGHT,
+                            sabrFirst = true,
+                            playbackClientOverrideId = current.profileId.removeSuffix("__nopo").removeSuffix("__po"),
+                        ).withStreamCapabilities(allowHls = false, allowSabr = true, allowBoundedRange = true)
+                    val fresh =
+                        resolver.resolveRemote(
+                            current.musicVideoId ?: current.videoId,
+                            renewHints,
+                            playbackAudioQuality(),
+                            refresh = true,
+                        )
+                    if (!current.hasSameSabrVideo(fresh)) {
+                        throw IncompleteAudioDownloadException("Renewed SABR download changed video representation")
                     }
-                    if (chunk.endRangeExclusive > written) {
-                        val overlap = (written - chunk.startRange).toInt()
-                        val offset = overlap.coerceAtLeast(0)
-                        val count = chunk.data.size - offset
-                        if (count > 0) {
-                            spaceBudget.beforeWrite(count)
-                            output.write(chunk.data, offset, count)
-                            written += count
-                        }
-                        val start = chunk.startMs
-                        val duration = chunk.durationMs
-                        if (start != null && duration != null && start >= 0L && duration >= 0L && start <= Long.MAX_VALUE - duration) {
-                            positionMs = maxOf(positionMs, start + duration)
-                        }
-                        if (written - lastProgressBytes >= PROGRESS_STEP_BYTES) {
-                            lastProgressBytes = written
-                            onProgress(written, expectedLength)
-                        }
-                    }
+                    current = fresh
+                    renewed = true
                 }
             }
         }
@@ -261,7 +392,20 @@ class ZnipeVideoDownloader(
             throw IncompleteAudioDownloadException("SABR video ended before completion ($written / $expectedLength)")
         }
         onProgress(written, expectedLength ?: written)
-        return resource.videoMimeType?.substringBefore(';') ?: "video/mp4"
+        return current.videoMimeType?.substringBefore(';') ?: resource.videoMimeType?.substringBefore(';') ?: "video/mp4"
+    }
+
+    private fun PlaybackResource.hasSameSabrVideo(other: PlaybackResource): Boolean {
+        val first = sabrVideoBootstrap ?: return false
+        val second = other.sabrVideoBootstrap ?: return false
+        val firstFormat = first.selectedVideoFormat ?: return false
+        val secondFormat = second.selectedVideoFormat ?: return false
+        return first.videoId == second.videoId &&
+            firstFormat.lastModified > 0L &&
+            firstFormat == secondFormat &&
+            first.durationMs == second.durationMs &&
+            (first.selectedVideoContentLengthBytes ?: videoContentLengthBytes) ==
+            (second.selectedVideoContentLengthBytes ?: other.videoContentLengthBytes)
     }
 
     private suspend fun downloadDirectVideo(
@@ -385,6 +529,8 @@ class ZnipeVideoDownloader(
                 throw e
             } catch (e: Exception) {
                 if (control?.isCancelled == true || attempts >= MAX_RANGE_ATTEMPTS) throw e
+                delay(RANGE_RETRY_BACKOFF_MS * attempts)
+                control?.awaitIfPaused()
             }
         }
     }
@@ -459,14 +605,16 @@ class ZnipeVideoDownloader(
 
     companion object {
         private const val DEFAULT_TARGET_HEIGHT = 1080
-        private const val DOWNLOAD_ATTEMPTS = 2
-        private const val PARALLEL_RANGE_DOWNLOADS = 4
+        private const val DOWNLOAD_ATTEMPTS = 4
+        private const val PARALLEL_RANGE_DOWNLOADS = 2
         private const val MAX_RANGE_ATTEMPTS = 3
-        private const val VIDEO_RANGE_CHUNK_BYTES = 2L * 1024 * 1024
+        private const val VIDEO_RANGE_CHUNK_BYTES = 4L * 1024 * 1024
         private const val PROGRESS_STEP_BYTES = 256L * 1024
         private const val DOWNLOAD_BUFFER_BYTES = 64 * 1024
         private const val MIN_VIDEO_BYTES = 1024L
         private const val MIN_FREE_SPACE_BYTES = 16L * 1024 * 1024
+        private const val RANGE_RETRY_BACKOFF_MS = 500L
+        private val RETRY_BACKOFF_MS = longArrayOf(1_500L, 3_500L, 7_000L)
         private const val TAG = "ZnipeVideoDownloader"
     }
 }
