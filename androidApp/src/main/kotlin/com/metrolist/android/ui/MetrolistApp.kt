@@ -305,8 +305,6 @@ import com.metrolist.shared.scrobble.ScrobbleSessions
 import com.metrolist.shared.settings.MiniPlayerType
 import com.metrolist.shared.settings.ResumeOnOpenMode
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.settings.defaultOpenTabRoot
-import com.metrolist.shared.settings.defaultOpenTabScreen
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.UploadNotificationState
@@ -495,7 +493,8 @@ fun MetrolistApp(
                 rememberNavigationState(
                     startRoute = initialStartRoute,
                     topLevelRoutes = topLevelRoutes,
-                    initialDestination = remember { defaultOpenTabScreen(Settings.shared.defaultOpenTab) },
+                    // [ZnipeTubeNext] Always start in Downloaded.
+                    initialDestination = remember { Screen.AutoPlaylist("downloaded") },
                 )
             }
 
@@ -2531,22 +2530,9 @@ fun Intent.widgetTargetDestination(): IncomingDestination? {
 fun String.sanitizeRoomCode(): String = filter { it.isLetterOrDigit() }.uppercase().take(8)
 
 fun resolveAndPersistStartupScreen(): Screen {
-    val default =
-        when {
-            Settings.shared.defaultOpenTab == "MYSTERIOUS" -> {
-                Screen.EasterEgg
-            }
-
-            else -> {
-                when (defaultOpenTabRoot(Settings.shared.defaultOpenTab)) {
-                    "SEARCH" -> Screen.Search
-                    "LIBRARY" -> Screen.Library
-                    else -> Screen.Home
-                }
-            }
-        }
+    // [ZnipeTubeNext] Always start in Library -> Downloaded.
     Settings.shared.isExpanded = false
-    return default
+    return Screen.Library
 }
 
 fun NavKey.isVisibleNavigationScreen(): Boolean =

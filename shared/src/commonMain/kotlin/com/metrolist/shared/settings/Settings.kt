@@ -91,6 +91,7 @@ import com.metrolist.shared.constants.DiscordPendingAuthSessionKey
 import com.metrolist.shared.constants.DownloadQueueJsonKey
 import com.metrolist.shared.constants.DownloadedCollectionSortDirectionKey
 import com.metrolist.shared.constants.DownloadedCollectionSortKey
+import com.metrolist.shared.constants.DownloadedSongsCustomOrderKey
 import com.metrolist.shared.constants.EnableHapticFeedbackKey
 import com.metrolist.shared.constants.EnableLandscapeScalingKey
 import com.metrolist.shared.constants.EqualizerActiveProfileIdKey
@@ -646,7 +647,9 @@ class Settings(
     var queueYouTubeHistoryWhenOffline by preference(false)
     var queuedYouTubeHistoryJson by preference(QueuedYouTubeHistoryJsonKey, "")
     var downloadQueueJson by preference(DownloadQueueJsonKey, "")
-    var defaultOpenTab by preference(DefaultOpenTabKey, "HOME")
+
+    // [ZnipeTubeNext]
+    var defaultOpenTab by preference(DefaultOpenTabKey, "DOWNLOADS")
     var showBottomNavHome by preference(ShowBottomNavHomeKey, true)
     var showBottomNavSearch by preference(ShowBottomNavSearchKey, true)
     var showBottomNavLibrary by preference(ShowBottomNavLibraryKey, true)
@@ -814,6 +817,7 @@ class Settings(
 
     var musicVideoCacheJson by preference(MusicVideoCacheJsonKey, "{}")
     var musicVideoPlaybackEnabled by preference(MusicVideoPlaybackEnabledKey, true)
+
     // [ZnipeTubeNext]
     var musicVideoQuality by preference(MusicVideoQualityKey, MusicVideoQuality.P1080)
     var youtubeCanvasQuality by preference(YouTubeCanvasQualityKey, MusicVideoQuality.P480)
@@ -857,8 +861,22 @@ class Settings(
     fun cachedCollectionSorting(): SavedPlaylistCollectionSorting =
         playlistCollectionSorting("special:cached", cachedCollectionSort, cachedCollectionSortDirection)
 
-    var downloadedCollectionSort by preference(DownloadedCollectionSortKey, CollectionSort.NEWEST)
+    // [ZnipeTubeNext]
+    var downloadedCollectionSort by preference(DownloadedCollectionSortKey, CollectionSort.MANUAL)
     var downloadedCollectionSortDirection by preference(DownloadedCollectionSortDirectionKey, SortDirection.DESCENDING)
+    var downloadedSongsCustomOrder by preference(DownloadedSongsCustomOrderKey, "[]")
+
+    fun downloadedSongsOrder(): List<String> =
+        runCatching { Json.decodeFromString<List<String>>(downloadedSongsCustomOrder) }.getOrDefault(emptyList())
+
+    fun setDownloadedSongsOrder(order: List<String>) {
+        downloadedSongsCustomOrder = Json.encodeToString(order.distinct())
+    }
+
+    /** Resolves the persisted sort option for the downloaded collection. */
+    fun downloadedCollectionSorting(): SavedPlaylistCollectionSorting =
+        playlistCollectionSorting("special:downloaded", downloadedCollectionSort, downloadedCollectionSortDirection)
+
     private var collectionCoversJson by preference(CollectionCoversKey, "{}")
     val collectionCovers: Map<String, String> by derivedStateOf {
         runCatching { Json.decodeFromString<Map<String, String>>(collectionCoversJson) }.getOrDefault(emptyMap())

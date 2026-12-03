@@ -189,10 +189,10 @@ import com.metrolist.shared.ui.screens.collectionFilterBarText
 import com.metrolist.shared.ui.screens.playlistContentText
 import com.metrolist.shared.ui.screens.playlistOrderControlsText
 import com.metrolist.shared.ui.selection.rememberSelectionState
-import com.znipe.tubenext.playlist.removeSongsFromPlaylistsAndDeleteDownloads
 import com.metrolist.shared.ui.settings.StorageConfirmationDialog
 import com.metrolist.shared.ui.tv.tvFocusHighlight
 import com.valentinilk.shimmer.shimmer
+import com.znipe.tubenext.playlist.removeSongsFromPlaylistsAndDeleteDownloads
 import io.ktor.utils.io.jvm.javaio.toByteReadChannel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -287,10 +287,7 @@ fun AutoPlaylistScreen(
                     } else {
                         Settings.shared.cachedCollectionSortDirection
                     },
-                ).sort
-                .let { saved ->
-                    if (currentType == "cached" || saved != CollectionSort.MANUAL) saved else CollectionSort.NEWEST
-                },
+                ).sort,
         )
     }
     val countIds =
@@ -326,16 +323,21 @@ fun AutoPlaylistScreen(
     }
     var topPeriod by remember { mutableStateOf(TopPlaylistPeriod.ALL_TIME) }
     var topDirection by remember { mutableStateOf(SortDirection.DESCENDING) }
-    val likedReorderMode = playlistSort.isReordering(Settings.shared.playlistEditLock, currentType == "liked")
-    val cachedReorderMode =
-        collectionQuery.isBlank() &&
-            collectionSort.isReordering(Settings.shared.playlistEditLock, currentType == "cached")
-    val reorderMode = if (currentType == "cached") cachedReorderMode else likedReorderMode
-    val addToPlaylist = LocalPlaylistAdder.current
-    val selection = rememberSelectionState(currentType)
+    val isStoredCollection = currentType == "downloaded" || currentType == "cached"
+    val isUploadedCollection = currentType == "uploaded"
+    val isLikedCollection = currentType == "liked"
+    val isTopCollection = currentType == "top100"
     val downloadFilter = rememberDownloadPlaylistFilter(database)
     val downloadFilterState by downloadFilter.state.collectAsState()
     LaunchedEffect(currentType) { downloadFilter.select(null) }
+    val likedReorderMode = playlistSort.isReordering(Settings.shared.playlistEditLock, currentType == "liked")
+    val storedReorderMode =
+        collectionQuery.isBlank() &&
+            (currentType != "downloaded" || downloadFilterState.playlist == null) &&
+            collectionSort.isReordering(Settings.shared.playlistEditLock, isStoredCollection)
+    val reorderMode = if (isStoredCollection) storedReorderMode else likedReorderMode
+    val addToPlaylist = LocalPlaylistAdder.current
+    val selection = rememberSelectionState(currentType)
     LaunchedEffect(downloadFilterState) { selection.exit() }
     var pendingRemovalIds by remember(currentType) { mutableStateOf<Set<String>?>(null) }
     var selectedMenuSong by remember { mutableStateOf<SongItem?>(null) }
@@ -357,53 +359,62 @@ fun AutoPlaylistScreen(
         }
     }
 
-    val isStoredCollection = currentType == "downloaded" || currentType == "cached"
-    val isUploadedCollection = currentType == "uploaded"
-    val isLikedCollection = currentType == "liked"
-    val isTopCollection = currentType == "top100"
     val metadataRevision by SongMetadataState.revision.collectAsState()
 
-    val decodedCachedOrder =
-        remember(currentType, Settings.shared.cachedSongsCustomOrder) {
-            if (currentType == "cached") Settings.shared.cachedSongsOrder() else emptyList()
+    val savedStoredOrderJson =
+        when (currentType) {
+            "downloaded" -> Settings.shared.downloadedSongsCustomOrder
+            "cached" -> Settings.shared.cachedSongsCustomOrder
+            else -> ""
         }
-    val savedCachedOrder by rememberUpdatedState(decodedCachedOrder)
-    var pendingCachedOrder by remember(currentType) { mutableStateOf<List<String>?>(null) }
-    var pendingCachedSongs by remember(currentType) { mutableStateOf<List<SongItem>?>(null) }
+    val decodedStoredOrder =
+        remember(currentType, savedStoredOrderJson) {
+            when (currentType) {
+                "downloaded" -> Settings.shared.downloadedSongsOrder()
+                "cached" -> Settings.shared.cachedSongsOrder()
+                else -> emptyList()
+            }
+        }
+    val savedStoredOrder by rememberUpdatedState(decodedStoredOrder)
+    var pendingStoredOrder by remember(currentType) { mutableStateOf<List<String>?>(null) }
+    var pendingStoredSongs by remember(currentType) { mutableStateOf<List<SongItem>?>(null) }
     var playbackRequestGeneration by remember(currentType) { mutableIntStateOf(0) }
-    val uncommittedCachedOrder =
+    val uncommittedStoredOrder =
         remember {
             object {
                 var order: List<String>? = null
             }
         }
 
-    fun persistCachedOrder(order: List<String>): List<String> {
+    fun persistStoredOrder(order: List<String>): List<String> {
         val currentIds = collectionEntries.map { it.songId }
         val reconciled = if (currentIds.isNotEmpty()) reconcileCachedCustomOrder(currentIds, order) else order
-        if (reconciled != savedCachedOrder) {
-            Settings.shared.setCachedSongsOrder(reconciled)
+        if (reconciled != savedStoredOrder) {
+            when (currentType) {
+                "downloaded" -> Settings.shared.setDownloadedSongsOrder(reconciled)
+                "cached" -> Settings.shared.setCachedSongsOrder(reconciled)
+            }
         }
         return reconciled
     }
 
-    val latestPersistCachedOrder by rememberUpdatedState(::persistCachedOrder)
+    val latestPersistStoredOrder by rememberUpdatedState(::persistStoredOrder)
 
-    fun commitPendingCachedOrder(): List<String>? {
-        val order = pendingCachedOrder ?: return null
-        pendingCachedOrder = null
-        pendingCachedSongs = null
-        uncommittedCachedOrder.order = null
-        return persistCachedOrder(order)
+    fun commitPendingStoredOrder(): List<String>? {
+        val order = pendingStoredOrder ?: return null
+        pendingStoredOrder = null
+        pendingStoredSongs = null
+        uncommittedStoredOrder.order = null
+        return persistStoredOrder(order)
     }
 
     DisposableEffect(currentType) {
         onDispose {
-            if (currentType == "cached") {
-                val pending = uncommittedCachedOrder.order
-                uncommittedCachedOrder.order = null
+            if (isStoredCollection) {
+                val pending = uncommittedStoredOrder.order
+                uncommittedStoredOrder.order = null
                 if (pending != null) {
-                    latestPersistCachedOrder(pending)
+                    latestPersistStoredOrder(pending)
                 }
             }
         }
@@ -429,7 +440,7 @@ fun AutoPlaylistScreen(
             topDirection = topDirection,
             likedSongRecency = if (isLikedCollection) likedSongRecency else emptyList(),
             downloadFilter = downloadFilterState,
-            cachedCustomOrder = if (currentType == "cached") savedCachedOrder else emptyList(),
+            cachedCustomOrder = if (isStoredCollection) savedStoredOrder else emptyList(),
         ).withSongSorting(
             locked = Settings.shared.playlistEditLock,
             listeningTimes = { listeningTimes },
@@ -452,14 +463,18 @@ fun AutoPlaylistScreen(
             }
         }
     }
-    val cachedManualSongs =
-        remember(currentType, collectionSort, collectionQuery, songs, savedCachedOrder) {
-            if (currentType == "cached" && collectionSort == CollectionSort.MANUAL && collectionQuery.isBlank()) {
+    val storedManualSongs =
+        remember(currentType, collectionSort, collectionQuery, downloadFilterState.playlist, songs, savedStoredOrder) {
+            if (isStoredCollection &&
+                collectionSort == CollectionSort.MANUAL &&
+                collectionQuery.isBlank() &&
+                (currentType != "downloaded" || downloadFilterState.playlist == null)
+            ) {
                 songs.presentCollection(
                     "",
                     CollectionSort.MANUAL,
                     SortDirection.ASCENDING,
-                    customOrder = savedCachedOrder,
+                    customOrder = savedStoredOrder,
                 ) { null }
             } else {
                 emptyList()
@@ -472,14 +487,18 @@ fun AutoPlaylistScreen(
             emptyList()
         } else if (isLikedCollection && likedReorderMode && collectionQuery.isBlank()) {
             songs
-        } else if (currentType == "cached" && collectionSort == CollectionSort.MANUAL && collectionQuery.isBlank()) {
-            pendingCachedSongs ?: cachedManualSongs
+        } else if (isStoredCollection &&
+            collectionSort == CollectionSort.MANUAL &&
+            collectionQuery.isBlank() &&
+            (currentType != "downloaded" || downloadFilterState.playlist == null)
+        ) {
+            pendingStoredSongs ?: storedManualSongs
         } else {
             preparedSongs
         }
 
-    suspend fun orderedCachedSongs(): List<SongItem> {
-        val committed = commitPendingCachedOrder()
+    suspend fun orderedStoredSongs(): List<SongItem> {
+        val committed = commitPendingStoredOrder()
         val unfilteredInput =
             presentationInput()
                 .let { if (committed != null) it.copy(cachedCustomOrder = committed) else it }
@@ -589,6 +608,14 @@ fun AutoPlaylistScreen(
                                 },
                             )
                         }
+                    val currentIds = downloadedSongs.mapTo(hashSetOf()) { it.songId }
+                    val savedOrder = Settings.shared.downloadedSongsOrder()
+                    if (savedOrder.isNotEmpty()) {
+                        val cleaned = savedOrder.filter { it in currentIds }
+                        if (cleaned != savedOrder) {
+                            Settings.shared.setDownloadedSongsOrder(cleaned)
+                        }
+                    }
                     isLoading = false
                 }
                 return@LaunchedEffect
@@ -915,7 +942,7 @@ fun AutoPlaylistScreen(
                             selection.toggle(displayedSongs[index].id)
                         } else {
                             val requestGeneration = ++playbackRequestGeneration
-                            val committed = if (currentType == "cached") commitPendingCachedOrder() else null
+                            val committed = if (isStoredCollection) commitPendingStoredOrder() else null
                             val song = displayedSongs[index]
                             val input =
                                 presentationInput()
@@ -971,9 +998,10 @@ fun AutoPlaylistScreen(
                                 }
                             }
 
-                            "cached" -> {
+                            "downloaded", "cached" -> {
                                 if (collectionQuery.isNotBlank()) return@PlaylistContent
-                                val currentSongs = pendingCachedSongs ?: displayedSongs
+                                if (currentType == "downloaded" && downloadFilterState.playlist != null) return@PlaylistContent
+                                val currentSongs = pendingStoredSongs ?: displayedSongs
                                 val from = currentSongs.getOrNull(fromIndex)
                                 val to = currentSongs.getOrNull(toIndex)
                                 if (from != null && to != null) {
@@ -988,26 +1016,26 @@ fun AutoPlaylistScreen(
                                     val movedSongs = currentSongs.moveSelection(fromIndex, toIndex, selectedIndices)
                                     if (movedSongs !== currentSongs) {
                                         val baseOrder =
-                                            pendingCachedOrder ?: reconcileCachedCustomOrder(
+                                            pendingStoredOrder ?: reconcileCachedCustomOrder(
                                                 if (collectionEntries.isNotEmpty()) {
                                                     collectionEntries.map { it.songId }
                                                 } else {
                                                     currentSongs.map { it.id }
                                                 },
-                                                savedCachedOrder,
+                                                savedStoredOrder,
                                             )
                                         val movedOrder = moveCachedSong(baseOrder, from.id, to.id, selectedIds)
-                                        pendingCachedSongs = movedSongs
-                                        pendingCachedOrder = movedOrder
-                                        uncommittedCachedOrder.order = movedOrder
+                                        pendingStoredSongs = movedSongs
+                                        pendingStoredOrder = movedOrder
+                                        uncommittedStoredOrder.order = movedOrder
                                     }
                                 }
                             }
                         }
                     },
                     onReorderFinished = {
-                        if (currentType == "cached") {
-                            commitPendingCachedOrder()
+                        if (isStoredCollection) {
+                            commitPendingStoredOrder()
                         }
                     },
                     searchQuery = collectionQuery,
@@ -1036,52 +1064,59 @@ fun AutoPlaylistScreen(
                     orderControls = {
                         when {
                             isStoredCollection -> {
-                                val isCachedCollection = currentType == "cached"
+                                fun ensureManualOrderInitialized() {
+                                    val committed = commitPendingStoredOrder()
+                                    val currentOrder = committed ?: savedStoredOrder
+                                    if (currentOrder.isEmpty()) {
+                                        val unfilteredInput =
+                                            presentationInput()
+                                                .let { if (committed != null) it.copy(cachedCustomOrder = committed) else it }
+                                                .copy(query = "")
+                                        val latestPrepared = preparedResult
+                                        val initialSongs =
+                                            if (collectionQuery.isBlank() &&
+                                                latestPrepared?.first == unfilteredInput &&
+                                                latestPrepared.second.isNotEmpty()
+                                            ) {
+                                                latestPrepared.second
+                                            } else {
+                                                val entriesById = collectionEntries.associateBy(CachedAudioEntity::songId)
+                                                songs.presentCollection("", collectionSort, collectionDirection) { song ->
+                                                    entriesById[song.id]?.let { entry ->
+                                                        CollectionMeta(
+                                                            timestamp = entry.cachedAt,
+                                                            fileSize = entry.fileSize,
+                                                            lastAccessed = entry.lastAccessedAt,
+                                                            playCount = playCounts[song.id] ?: 0,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        val visibleIds = initialSongs.mapTo(hashSetOf()) { it.id }
+                                        val hiddenIds =
+                                            collectionEntries
+                                                .map { it.songId }
+                                                .filterNot { it in visibleIds }
+                                        val initialOrder = (hiddenIds + initialSongs.map { it.id }).distinct()
+                                        if (initialOrder.isNotEmpty()) {
+                                            when (currentType) {
+                                                "downloaded" -> Settings.shared.setDownloadedSongsOrder(initialOrder)
+                                                "cached" -> Settings.shared.setCachedSongsOrder(initialOrder)
+                                            }
+                                        }
+                                    }
+                                }
                                 Column {
                                     CollectionFilterBar(
-                                        text = collectionFilterBarText(includeManual = isCachedCollection),
+                                        text = collectionFilterBarText(includeManual = true),
                                         query = collectionQuery,
                                         onQueryChange = { collectionQuery = it },
                                         sort = collectionSort,
                                         onSortChange = { selectedSort ->
-                                            if (isCachedCollection) {
-                                                val committed = commitPendingCachedOrder()
-                                                val currentOrder = committed ?: savedCachedOrder
-                                                if (selectedSort == CollectionSort.MANUAL && currentOrder.isEmpty()) {
-                                                    val unfilteredInput =
-                                                        presentationInput()
-                                                            .let { if (committed != null) it.copy(cachedCustomOrder = committed) else it }
-                                                            .copy(query = "")
-                                                    val latestPrepared = preparedResult
-                                                    val initialSongs =
-                                                        if (collectionQuery.isBlank() &&
-                                                            latestPrepared?.first == unfilteredInput &&
-                                                            latestPrepared.second.isNotEmpty()
-                                                        ) {
-                                                            latestPrepared.second
-                                                        } else {
-                                                            val entriesById = collectionEntries.associateBy(CachedAudioEntity::songId)
-                                                            songs.presentCollection("", collectionSort, collectionDirection) { song ->
-                                                                entriesById[song.id]?.let { entry ->
-                                                                    CollectionMeta(
-                                                                        timestamp = entry.cachedAt,
-                                                                        fileSize = entry.fileSize,
-                                                                        lastAccessed = entry.lastAccessedAt,
-                                                                        playCount = playCounts[song.id] ?: 0,
-                                                                    )
-                                                                }
-                                                            }
-                                                        }
-                                                    val visibleIds = initialSongs.mapTo(hashSetOf()) { it.id }
-                                                    val hiddenIds =
-                                                        collectionEntries
-                                                            .map { it.songId }
-                                                            .filterNot { it in visibleIds }
-                                                    val initialOrder = (hiddenIds + initialSongs.map { it.id }).distinct()
-                                                    if (initialOrder.isNotEmpty()) {
-                                                        Settings.shared.setCachedSongsOrder(initialOrder)
-                                                    }
-                                                }
+                                            if (selectedSort == CollectionSort.MANUAL) {
+                                                ensureManualOrderInitialized()
+                                            } else {
+                                                commitPendingStoredOrder()
                                             }
                                             collectionSort = selectedSort
                                             collectionDirection = selectedSort.defaultDirection
@@ -1100,11 +1135,31 @@ fun AutoPlaylistScreen(
                                         },
                                         modifier = Modifier.padding(vertical = 8.dp),
                                         showSearch = false,
-                                        reorderMode = isCachedCollection && cachedReorderMode,
-                                        canReorder = isCachedCollection && collectionQuery.isBlank(),
+                                        reorderMode = storedReorderMode,
+                                        canReorder =
+                                            collectionQuery.isBlank() &&
+                                                (currentType != "downloaded" || downloadFilterState.playlist == null),
+                                        allowReorderFromAnySort = currentType == "downloaded",
                                         onReorderModeChange = { enabled ->
-                                            if (isCachedCollection) commitPendingCachedOrder()
-                                            if (enabled) collectionQuery = ""
+                                            if (enabled) {
+                                                if (collectionSort != CollectionSort.MANUAL) {
+                                                    ensureManualOrderInitialized()
+                                                    collectionSort = CollectionSort.MANUAL
+                                                    collectionDirection = CollectionSort.MANUAL.defaultDirection
+                                                    Settings.shared.setPlaylistCollectionSorting(
+                                                        "special:$currentType",
+                                                        SavedPlaylistCollectionSorting(
+                                                            CollectionSort.MANUAL,
+                                                            CollectionSort.MANUAL.defaultDirection,
+                                                        ),
+                                                    )
+                                                } else {
+                                                    commitPendingStoredOrder()
+                                                }
+                                                collectionQuery = ""
+                                            } else {
+                                                commitPendingStoredOrder()
+                                            }
                                             Settings.shared.playlistEditLock = !enabled
                                         },
                                     )
@@ -1226,10 +1281,10 @@ fun AutoPlaylistScreen(
             action: (List<SongItem>) -> Unit,
         ) {
             if (isPlayback) playbackRequestGeneration++
-            if (currentType == "cached") {
+            if (isStoredCollection) {
                 val requestGeneration = playbackRequestGeneration
                 scope.launch {
-                    val queue = orderedCachedSongs()
+                    val queue = orderedStoredSongs()
                     if (isPlayback && playbackRequestGeneration != requestGeneration) return@launch
                     if (queue.isNotEmpty()) action(queue)
                 }
@@ -1260,14 +1315,14 @@ fun AutoPlaylistScreen(
                 HiddenLibraryItems.hide(HiddenLibraryItem(HiddenLibraryItemType.AUTO, currentType, title))
             },
             onExport = { showExportDialog = true },
-            loadSongs = { if (currentType == "cached") orderedCachedSongs() else songs },
+            loadSongs = { if (isStoredCollection) orderedStoredSongs() else songs },
         )
     }
     PopupVisibility(visible = showExportDialog) {
         CollectionExportDialog(
             title = autoPlaylistTitle(currentType),
             onDismiss = { showExportDialog = false },
-            loadSongs = { if (currentType == "cached") orderedCachedSongs() else songs },
+            loadSongs = { if (isStoredCollection) orderedStoredSongs() else songs },
         )
     }
 

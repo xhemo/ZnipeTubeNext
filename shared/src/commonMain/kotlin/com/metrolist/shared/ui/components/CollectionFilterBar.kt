@@ -99,6 +99,7 @@ fun CollectionFilterBar(
     showSearch: Boolean = true,
     reorderMode: Boolean = false,
     canReorder: Boolean = false,
+    allowReorderFromAnySort: Boolean = false,
     onReorderModeChange: (Boolean) -> Unit = {},
 ) {
     var sortExpanded by remember { mutableStateOf(false) }
@@ -286,7 +287,7 @@ fun CollectionFilterBar(
             if (canReorder) {
                 FilledTonalButton(
                     onClick = { onReorderModeChange(!reorderMode) },
-                    enabled = reorderMode || effectiveSort?.allowsReordering() == true,
+                    enabled = reorderMode || allowReorderFromAnySort || effectiveSort?.allowsReordering() == true,
                     modifier = Modifier.tvFocusHighlight(CircleShape).semantics { selected = reorderMode },
                     colors =
                         ButtonDefaults.filledTonalButtonColors(

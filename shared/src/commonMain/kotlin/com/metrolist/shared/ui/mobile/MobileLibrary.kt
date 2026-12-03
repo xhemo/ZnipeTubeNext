@@ -419,6 +419,7 @@ internal fun MobileSongCollectionScreen(
         localPlaylistId?.let { database.dao().playlist(it) } ?: flowOf(null)
     }.collectAsState(null)
     val isStoredCollection = localPlaylistId == null && type in setOf("downloaded", "cached")
+    val isDownloadedCollection = localPlaylistId == null && type == "downloaded"
     val isCachedCollection = localPlaylistId == null && type == "cached"
     val isLikedCollection = localPlaylistId == null && type == "liked"
     val isTopCollection = localPlaylistId == null && type == "top100"
@@ -447,12 +448,21 @@ internal fun MobileSongCollectionScreen(
         )
     val collectionSort =
         collectionSorting.sort.let { saved ->
-            if (isCachedCollection || saved != CollectionSort.MANUAL) saved else CollectionSort.NEWEST
+            if (isCachedCollection || isDownloadedCollection || saved != CollectionSort.MANUAL) saved else CollectionSort.NEWEST
         }
     val collectionDirection = collectionSorting.direction
-    val cachedCustomOrder =
-        remember(isCachedCollection, Settings.shared.cachedSongsCustomOrder) {
-            if (isCachedCollection) Settings.shared.cachedSongsOrder() else emptyList()
+    val storedCustomOrder =
+        remember(
+            isCachedCollection,
+            isDownloadedCollection,
+            Settings.shared.cachedSongsCustomOrder,
+            Settings.shared.downloadedSongsCustomOrder,
+        ) {
+            when {
+                isDownloadedCollection -> Settings.shared.downloadedSongsOrder()
+                isCachedCollection -> Settings.shared.cachedSongsOrder()
+                else -> emptyList()
+            }
         }
     val countIds =
         remember(isStoredCollection, collectionSort, collectionEntries) {
@@ -662,13 +672,14 @@ internal fun MobileSongCollectionScreen(
             playlistSortDirection,
             playlistReorderMode,
             isStoredCollection,
+            isDownloadedCollection,
             isCachedCollection,
             metadata,
             downloadFilterState,
             collectionQuery,
             collectionSort,
             collectionDirection,
-            cachedCustomOrder,
+            storedCustomOrder,
             artistAliases,
         ) {
             if (isStoredCollection) {
@@ -680,7 +691,7 @@ internal fun MobileSongCollectionScreen(
                     collectionQuery,
                     collectionSort,
                     collectionDirection,
-                    customOrder = if (isCachedCollection) cachedCustomOrder else emptyList(),
+                    customOrder = storedCustomOrder,
                     artistAliases = artistAliases,
                 ) {
                     metadata[it.id]
@@ -956,8 +967,8 @@ internal fun MobileSongCollectionScreen(
                                     text =
                                         collectionFilterBarText(
                                             includeManual =
-                                                isCachedCollection &&
-                                                    (collectionSort == CollectionSort.MANUAL || cachedCustomOrder.isNotEmpty()),
+                                                (isCachedCollection || isDownloadedCollection) &&
+                                                    (collectionSort == CollectionSort.MANUAL || storedCustomOrder.isNotEmpty()),
                                         ),
                                     query = collectionQuery,
                                     onQueryChange = { collectionQuery = it },

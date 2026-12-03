@@ -1,6 +1,7 @@
 package com.metrolist.android.widget
 
 import com.metrolist.android.viewmodels.loadOrderedCachedSongs
+import com.metrolist.android.viewmodels.loadOrderedDownloadedSongs
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.toSongItem
 import com.metrolist.shared.db.historySong
@@ -63,7 +64,7 @@ internal suspend fun MusicDatabase.widgetBuiltinSongs(builtin: BuiltinPlaylist):
         }
 
         BuiltinPlaylist.DOWNLOADED -> {
-            dao.downloadedSongsByCreateDateAsc().first().map { it.toSongItem() }
+            loadOrderedDownloadedSongs(this)
         }
 
         BuiltinPlaylist.TOP -> {

@@ -97,6 +97,7 @@ import com.metrolist.android.ui.utils.playSong
 import com.metrolist.android.utils.startActivitySafely
 import com.metrolist.android.viewmodels.LibraryViewModel
 import com.metrolist.android.viewmodels.loadOrderedCachedSongs
+import com.metrolist.android.viewmodels.loadOrderedDownloadedSongs
 import com.metrolist.shared.api.playlistSongs
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.toSongItem
@@ -357,11 +358,7 @@ fun LibraryScreen(
                 }
 
                 "downloaded" -> {
-                    database
-                        .dao()
-                        .downloadedSongsByCreateDateAsc()
-                        .first()
-                        .map { it.toSongItem() }
+                    loadOrderedDownloadedSongs(database)
                 }
 
                 "cached" -> {

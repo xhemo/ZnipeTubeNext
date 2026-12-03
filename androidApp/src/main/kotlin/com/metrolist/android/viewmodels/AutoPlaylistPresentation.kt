@@ -4,6 +4,7 @@ import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.collectionPlayCounts
 import com.metrolist.shared.db.entities.CachedAudioEntity
 import com.metrolist.shared.db.entities.KIND_CACHE
+import com.metrolist.shared.db.entities.KIND_DOWNLOAD
 import com.metrolist.shared.db.entities.Song
 import com.metrolist.shared.db.entities.toSongItem
 import com.metrolist.shared.model.CollectionMeta
@@ -59,7 +60,7 @@ internal fun AutoPlaylistPresentationInput.withSongSorting(
         reorder =
             when (type) {
                 "liked" -> playlistSort.isReordering(locked, true)
-                "cached" -> collectionSort.isReordering(locked, true)
+                "downloaded", "cached" -> collectionSort.isReordering(locked, true)
                 else -> false
             },
         listeningTimes = if (playlistSort == PlaylistSongSort.LISTENING_TIME) listeningTimes() else emptyMap(),
@@ -75,17 +76,11 @@ internal suspend fun prepareAutoPlaylistSongs(
                 "downloaded", "cached" -> {
                     val entries = collectionEntries.associateBy(CachedAudioEntity::songId)
                     val filtered = if (type == "downloaded") downloadFilter.apply(songs) else songs
-                    val effectiveSort =
-                        if (type == "cached") {
-                            collectionSort
-                        } else {
-                            collectionSort.takeUnless { it == CollectionSort.MANUAL } ?: CollectionSort.NEWEST
-                        }
                     filtered.presentCollection(
                         query,
-                        effectiveSort,
+                        collectionSort,
                         collectionDirection,
-                        customOrder = if (type == "cached") cachedCustomOrder else emptyList(),
+                        customOrder = cachedCustomOrder,
                         artistAliases = artistAliases,
                     ) { song ->
                         entries[song.id]?.let { entry ->
@@ -137,6 +132,27 @@ internal suspend fun prepareCachedCollectionSongs(
     customOrder: List<String>,
     artistAliases: Map<String, String> = if (sorting.sort == CollectionSort.ARTIST) ArtistNameAliases.aliases else emptyMap(),
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
+): List<SongItem> =
+    prepareStoredCollectionSongs(
+        type = "cached",
+        entries = entries,
+        storedSongs = storedSongs,
+        playCounts = playCounts,
+        sorting = sorting,
+        customOrder = customOrder,
+        artistAliases = artistAliases,
+        dispatcher = dispatcher,
+    )
+
+private suspend fun prepareStoredCollectionSongs(
+    type: String,
+    entries: List<CachedAudioEntity>,
+    storedSongs: Map<String, Song>,
+    playCounts: Map<String, Int>,
+    sorting: SavedPlaylistCollectionSorting,
+    customOrder: List<String>,
+    artistAliases: Map<String, String>,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ): List<SongItem> {
     if (entries.isEmpty()) return emptyList()
     val rawSongs =
@@ -145,7 +161,7 @@ internal suspend fun prepareCachedCollectionSongs(
         }
     return prepareAutoPlaylistSongs(
         AutoPlaylistPresentationInput(
-            type = "cached",
+            type = type,
             songs = rawSongs,
             metadataRevision = 0L,
             collectionEntries = entries,
@@ -163,38 +179,76 @@ internal suspend fun prepareCachedCollectionSongs(
     )
 }
 
-internal suspend fun loadOrderedCachedSongs(
+private suspend fun loadOrderedStoredSongs(
+    type: String,
+    kind: String,
+    sorting: SavedPlaylistCollectionSorting,
+    customOrder: List<String>,
     database: MusicDatabase,
-    settings: Settings = Settings.shared,
-    dispatcher: CoroutineDispatcher = Dispatchers.Default,
-    filterEntries: suspend (List<CachedAudioEntity>) -> List<CachedAudioEntity> = { it },
+    settings: Settings,
+    dispatcher: CoroutineDispatcher,
+    filterEntries: suspend (List<CachedAudioEntity>) -> List<CachedAudioEntity>,
 ): List<SongItem> {
-    val sorting =
-        settings.playlistCollectionSorting(
-            "special:cached",
-            settings.cachedCollectionSort,
-            settings.cachedCollectionSortDirection,
-        )
-    val customOrder = if (sorting.sort == CollectionSort.MANUAL) settings.cachedSongsOrder() else emptyList()
-    val cachedEntries = filterEntries(database.dao().cachedAudioByKind(KIND_CACHE).first())
-    if (cachedEntries.isEmpty()) return emptyList()
+    val entries = filterEntries(database.dao().cachedAudioByKind(kind).first())
+    if (entries.isEmpty()) return emptyList()
     val storedSongs =
         withContext(Dispatchers.IO) {
-            database.dao().getSongsByIds(cachedEntries.map { it.songId }).associateBy { it.id }
+            database.dao().getSongsByIds(entries.map { it.songId }).associateBy { it.id }
         }
     val playCounts =
         if (sorting.sort == CollectionSort.MOST_PLAYED) {
-            database.collectionPlayCounts(cachedEntries.map { it.songId }).first()
+            database.collectionPlayCounts(entries.map { it.songId }).first()
         } else {
             emptyMap()
         }
-    return prepareCachedCollectionSongs(
-        entries = cachedEntries,
+    return prepareStoredCollectionSongs(
+        type = type,
+        entries = entries,
         storedSongs = storedSongs,
         playCounts = playCounts,
         sorting = sorting,
         customOrder = customOrder,
         artistAliases = if (sorting.sort == CollectionSort.ARTIST) settings.artistNameAliases else emptyMap(),
         dispatcher = dispatcher,
+    )
+}
+
+internal suspend fun loadOrderedCachedSongs(
+    database: MusicDatabase,
+    settings: Settings = Settings.shared,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    filterEntries: suspend (List<CachedAudioEntity>) -> List<CachedAudioEntity> = { it },
+): List<SongItem> {
+    val sorting = settings.cachedCollectionSorting()
+    val customOrder = if (sorting.sort == CollectionSort.MANUAL) settings.cachedSongsOrder() else emptyList()
+    return loadOrderedStoredSongs(
+        type = "cached",
+        kind = KIND_CACHE,
+        sorting = sorting,
+        customOrder = customOrder,
+        database = database,
+        settings = settings,
+        dispatcher = dispatcher,
+        filterEntries = filterEntries,
+    )
+}
+
+internal suspend fun loadOrderedDownloadedSongs(
+    database: MusicDatabase,
+    settings: Settings = Settings.shared,
+    dispatcher: CoroutineDispatcher = Dispatchers.Default,
+    filterEntries: suspend (List<CachedAudioEntity>) -> List<CachedAudioEntity> = { it },
+): List<SongItem> {
+    val sorting = settings.downloadedCollectionSorting()
+    val customOrder = if (sorting.sort == CollectionSort.MANUAL) settings.downloadedSongsOrder() else emptyList()
+    return loadOrderedStoredSongs(
+        type = "downloaded",
+        kind = KIND_DOWNLOAD,
+        sorting = sorting,
+        customOrder = customOrder,
+        database = database,
+        settings = settings,
+        dispatcher = dispatcher,
+        filterEntries = filterEntries,
     )
 }

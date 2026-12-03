@@ -11,17 +11,16 @@ import androidx.media3.session.MediaConstants
 import com.metrolist.android.R
 import com.metrolist.android.constants.MediaSessionConstants
 import com.metrolist.android.viewmodels.loadOrderedCachedSongs
+import com.metrolist.android.viewmodels.loadOrderedDownloadedSongs
 import com.metrolist.shared.api.PlaylistPage
 import com.metrolist.shared.api.YouTubeRepository
 import com.metrolist.shared.auth.hasSupportedYouTubeAuthCookie
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.CachedAudioEntity
-import com.metrolist.shared.db.entities.KIND_DOWNLOAD
 import com.metrolist.shared.db.entities.PlaylistEntity
 import com.metrolist.shared.db.entities.toSongItem
 import com.metrolist.shared.db.refreshHistoryPlaylist
 import com.metrolist.shared.model.AlbumItem
-import com.metrolist.shared.model.AlbumTiny
 import com.metrolist.shared.model.ArtistItem
 import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.PlaylistItem
@@ -1243,7 +1242,11 @@ internal class AutomotiveMediaLibrary(
             }
 
             AutomotiveAutoPlaylist.DOWNLOADED -> {
-                cachedSongs(KIND_DOWNLOAD)
+                loadOrderedDownloadedSongs(database) { entries ->
+                    withContext(Dispatchers.IO) {
+                        entries.filter(::isCachedAudioAvailable)
+                    }
+                }
             }
 
             AutomotiveAutoPlaylist.TOP -> {
@@ -1290,31 +1293,6 @@ internal class AutomotiveMediaLibrary(
             runCatching { LegacyAudioFile.read(legacy).verify() }.isSuccess
         } else {
             File(entry.filePath).let { it.exists() && it.length() > 0L }
-        }
-    }
-
-    private suspend fun cachedSongs(kind: String): List<SongItem> {
-        val cached =
-            database
-                .dao()
-                .cachedAudioByKind(kind)
-                .first()
-                .filter(::isCachedAudioAvailable)
-        if (cached.isEmpty()) return emptyList()
-        val localSongs = database.dao().getSongsByIds(cached.map { it.songId }).associateBy { it.id }
-        return cached.map { entry ->
-            localSongs[entry.songId]?.toSongItem()
-                ?: SongItem(
-                    id = entry.songId,
-                    title = entry.title,
-                    thumbnail = entry.thumbnailUrl,
-                    artists =
-                        entry.artist
-                            .takeIf { it.isNotBlank() }
-                            ?.let { listOf(ArtistTiny(null, it)) }
-                            .orEmpty(),
-                    album = entry.album?.let { AlbumTiny(null, it) },
-                )
         }
     }
 

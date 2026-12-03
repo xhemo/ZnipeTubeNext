@@ -277,7 +277,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showContent() {
-        if (navigationRestoration.shouldResetLibraryFilter(Settings.shared.defaultOpenTab)) {
+        // [ZnipeTubeNext] Always start in Downloaded under Library.
+        if (navigationRestoration.shouldResetLibraryFilter("DOWNLOADS")) {
             Settings.shared.libraryFilter = LibraryFilterType.DEFAULT
         }
         setContent {

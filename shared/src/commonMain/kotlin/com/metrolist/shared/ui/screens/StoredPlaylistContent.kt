@@ -194,7 +194,7 @@ fun StoredPlaylistContent(
                     defaultCollectionDirection,
                 ).sort
                 .let { saved ->
-                    if (isCachedCollection || saved != CollectionSort.MANUAL) saved else CollectionSort.NEWEST
+                    if (isCachedCollection || isDownloadedCollection || saved != CollectionSort.MANUAL) saved else CollectionSort.NEWEST
                 },
         )
     }
@@ -211,9 +211,18 @@ fun StoredPlaylistContent(
     val metadataRevision by SongMetadataState.revision.collectAsState()
     val listeningTimes = SongMetadataState.listeningTimes(playlistSort == PlaylistSongSort.LISTENING_TIME)
     val likedSongRecency by SongLikeState.likedSongRecency.collectAsState()
-    val cachedCustomOrder =
-        remember(isCachedCollection, Settings.shared.cachedSongsCustomOrder) {
-            if (isCachedCollection) Settings.shared.cachedSongsOrder() else emptyList()
+    val storedCustomOrder =
+        remember(
+            isCachedCollection,
+            isDownloadedCollection,
+            Settings.shared.cachedSongsCustomOrder,
+            Settings.shared.downloadedSongsCustomOrder,
+        ) {
+            when {
+                isDownloadedCollection -> Settings.shared.downloadedSongsOrder()
+                isCachedCollection -> Settings.shared.cachedSongsOrder()
+                else -> emptyList()
+            }
         }
     val artistAliases = if (collectionMetadata != null && collectionSort == CollectionSort.ARTIST) ArtistNameAliases.aliases else emptyMap()
     val preparedSongs =
@@ -228,9 +237,10 @@ fun StoredPlaylistContent(
             playCounts,
             collectionDirection,
             collectionSort,
-            cachedCustomOrder,
+            storedCustomOrder,
             artistAliases,
             isCachedCollection,
+            isDownloadedCollection,
             playlistSort,
             playlistSortDirection,
             reorderMode,
@@ -247,7 +257,7 @@ fun StoredPlaylistContent(
                             "",
                             collectionSort,
                             collectionDirection,
-                            customOrder = if (isCachedCollection) cachedCustomOrder else emptyList(),
+                            customOrder = storedCustomOrder,
                             artistAliases = artistAliases,
                         ) { song ->
                             collectionMetadata[song.id]?.copy(playCount = playCounts[song.id] ?: 0)
@@ -454,7 +464,7 @@ fun StoredPlaylistContent(
                                 text =
                                     collectionFilterBarText(
                                         includeClear = true,
-                                        includeManual = isCachedCollection,
+                                        includeManual = isCachedCollection || isDownloadedCollection,
                                     ),
                                 query = query,
                                 onQueryChange = { query = it },
